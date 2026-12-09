@@ -1,6 +1,6 @@
 /**
  * G1258: Filament Inclinometer
- * Phase 03: Main Menu, Level Selection, Instructions & HUD
+ * Phase 05: Load and Collision System
  */
 (function (global) {
   "use strict";
@@ -19,7 +19,8 @@
     LEVEL_SELECT: "levelSelect",
     INSTRUCTIONS: "instructions",
     PLAYING: "playing",
-    PAUSED: "paused"
+    PAUSED: "paused",
+    LOST: "lost"
   });
 
   const PALETTE = Object.freeze({
@@ -41,14 +42,14 @@
   });
 
   const gameState = {
-    phase: 4,
+    phase: 5,
     currentLevel: 1,
     gameStatus: GAME_STATUS.MENU,
     isPaused: false,
     timer: 90,
     balanceAngle: 0,
     angularVelocity: 0,
-    plumbBobOffset: 0, // -1.0 (left) .. +1.0 (right) along the beam
+    plumbBobOffset: 0,
     stability: 100,
     leftThroughput: 0,
     rightThroughput: 0,
@@ -56,14 +57,12 @@
     elapsedTime: 0,
     frameCount: 0,
     hoveredId: null,
+    failureReason: "",
+    collisionFlash: 0,
     ambientSparks: [],
-    inclinometer: {
-      cx: 640,
-      cy: 560,
-      beamHalfLen: 185,
-      maxAngle: 28, // degrees
-      safeAngle: 12
-    },
+    platforms: [],
+    cargos: [],
+    inclinometer: { cx: 640, cy: 560, beamHalfLen: 185, maxAngle: 28, safeAngle: 12 },
     uiButtons: {
       startGame: { id: "btn-start", x: 490, y: 330, width: 300, height: 52, label: "START GAME" },
       levelSelect: { id: "btn-levels", x: 490, y: 396, width: 300, height: 48, label: "LEVEL SELECTION" },
@@ -108,14 +107,25 @@
     gameState.leftThroughput = 0;
     gameState.rightThroughput = 0;
     gameState.anodeTemp = 42;
+    gameState.failureReason = "";
+    gameState.collisionFlash = 0;
     gameState.isPaused = false;
+
+    gameState.platforms = [
+      { id: "P1", x: 260, y: 245, width: 320, height: 14, slope: 6 },
+      { id: "P2", x: 520, y: 350, width: 340, height: 14, slope: -6 }
+    ];
+
+    gameState.cargos = [
+      { id: "C1", x: 310, y: 210, vx: 0, vy: 0, width: 28, height: 28, weight: 1.0, tilt: 0, tipped: false, grounded: false, delivered: false }
+    ];
+
     gameState.gameStatus = GAME_STATUS.PLAYING;
   }
 
   function createRuntime(canvas, stageContainer) {
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("Could not acquire 2D rendering context.");
-
     initAmbientSparks();
 
     const mouse = { x: CONFIG.LOGICAL_WIDTH / 2, y: CONFIG.LOGICAL_HEIGHT / 2, isDown: false, justPressed: false };
@@ -131,42 +141,20 @@
       };
     }
 
-    canvas.addEventListener("mousemove", function (e) {
-      const p = toLogical(e.clientX, e.clientY);
-      mouse.x = p.x;
-      mouse.y = p.y;
-    });
-
+    canvas.addEventListener("mousemove", function (e) { const p = toLogical(e.clientX, e.clientY); mouse.x = p.x; mouse.y = p.y; });
     canvas.addEventListener("mousedown", function (e) {
       if (e.button !== 0) return;
       const p = toLogical(e.clientX, e.clientY);
-      mouse.x = p.x;
-      mouse.y = p.y;
-      mouse.isDown = true;
-      mouse.justPressed = true;
+      mouse.x = p.x; mouse.y = p.y; mouse.isDown = true; mouse.justPressed = true;
     });
-
-    global.addEventListener("mouseup", function (e) {
-      if (e.button === 0) mouse.isDown = false;
-    });
-
+    global.addEventListener("mouseup", function (e) { if (e.button === 0) mouse.isDown = false; });
     global.addEventListener("keydown", function (e) {
-      if (e.code === "Space" || e.code === "Enter" || e.code === "ArrowLeft" || e.code === "ArrowRight") {
-        e.preventDefault();
-      }
+      if (e.code === "Space" || e.code === "Enter" || e.code === "ArrowLeft" || e.code === "ArrowRight") e.preventDefault();
       if (!keysDown.has(e.code)) keysJustPressed.add(e.code);
       keysDown.add(e.code);
     });
-
-    global.addEventListener("keyup", function (e) {
-      keysDown.delete(e.code);
-    });
-
-    global.addEventListener("blur", function () {
-      keysDown.clear();
-      keysJustPressed.clear();
-      mouse.isDown = false;
-    });
+    global.addEventListener("keyup", function (e) { keysDown.delete(e.code); });
+    global.addEventListener("blur", function () { keysDown.clear(); keysJustPressed.clear(); mouse.isDown = false; });
 
     function handleResize() {
       const padding = 24;
@@ -175,12 +163,10 @@
       const scale = Math.min(availW / CONFIG.LOGICAL_WIDTH, availH / CONFIG.LOGICAL_HEIGHT);
       const displayW = Math.floor(CONFIG.LOGICAL_WIDTH * scale);
       const displayH = Math.floor(CONFIG.LOGICAL_HEIGHT * scale);
-
       stageContainer.style.width = displayW + "px";
       stageContainer.style.height = displayH + "px";
       canvas.style.width = displayW + "px";
       canvas.style.height = displayH + "px";
-
       const dpr = Math.min(global.devicePixelRatio || 1, 2);
       canvas.width = Math.floor(CONFIG.LOGICAL_WIDTH * dpr);
       canvas.height = Math.floor(CONFIG.LOGICAL_HEIGHT * dpr);
@@ -189,13 +175,92 @@
 
     function checkButtons(btnList) {
       for (let i = 0; i < btnList.length; i++) {
-        const b = btnList[i];
-        if (pointInRect(mouse.x, mouse.y, b)) {
-          gameState.hoveredId = b.id;
-          if (mouse.justPressed) return b;
+        if (pointInRect(mouse.x, mouse.y, btnList[i])) {
+          gameState.hoveredId = btnList[i].id;
+          if (mouse.justPressed) return btnList[i];
         }
       }
       return null;
+    }
+
+    function updateBalancing(dt) {
+      const inc = gameState.inclinometer;
+      let moveDir = 0;
+      if (keysDown.has("KeyA") || keysDown.has("ArrowLeft")) moveDir -= 1;
+      if (keysDown.has("KeyD") || keysDown.has("ArrowRight")) moveDir += 1;
+
+      if (moveDir !== 0) {
+        gameState.plumbBobOffset += moveDir * 1.35 * dt;
+      } else if (mouse.isDown && mouse.y >= inc.cy - 90 && mouse.y <= inc.cy + 90) {
+        const targetOffset = (mouse.x - inc.cx) / inc.beamHalfLen;
+        gameState.plumbBobOffset += (targetOffset - gameState.plumbBobOffset) * Math.min(1, dt * 10);
+      }
+      gameState.plumbBobOffset = Math.max(-1, Math.min(1, gameState.plumbBobOffset));
+
+      const ambientDisturbance = Math.sin(gameState.elapsedTime * 1.4) * 3.5;
+      const torque = gameState.plumbBobOffset * 48 + ambientDisturbance - gameState.balanceAngle * 1.35;
+      gameState.angularVelocity += torque * dt;
+      gameState.angularVelocity *= Math.pow(0.22, dt);
+      gameState.balanceAngle += gameState.angularVelocity * dt;
+      gameState.balanceAngle = Math.max(-inc.maxAngle, Math.min(inc.maxAngle, gameState.balanceAngle));
+
+      const absAngle = Math.abs(gameState.balanceAngle);
+      if (absAngle <= inc.safeAngle) {
+        gameState.stability = Math.min(100, gameState.stability + 20 * dt);
+      } else {
+        const excess = (absAngle - inc.safeAngle) / (inc.maxAngle - inc.safeAngle);
+        gameState.stability = Math.max(0, gameState.stability - (18 + excess * 35) * dt);
+      }
+    }
+
+    function updateCargoPhysics(dt) {
+      const gravity = 380;
+      if (gameState.collisionFlash > 0) gameState.collisionFlash = Math.max(0, gameState.collisionFlash - dt * 2);
+
+      for (let i = 0; i < gameState.cargos.length; i++) {
+        const c = gameState.cargos[i];
+        c.vy += gravity * c.weight * dt;
+        c.grounded = false;
+
+        // Platform collision
+        for (let pIdx = 0; pIdx < gameState.platforms.length; pIdx++) {
+          const p = gameState.platforms[pIdx];
+          if (c.x + c.width > p.x && c.x < p.x + p.width) {
+            const relX = (c.x + c.width / 2 - (p.x + p.width / 2)) / (p.width / 2);
+            const surfaceY = p.y + relX * Math.tan((p.slope * Math.PI) / 180) * (p.width / 2);
+            if (c.y + c.height >= surfaceY && c.y + c.height <= surfaceY + 28 && c.vy >= 0) {
+              c.y = surfaceY - c.height;
+              c.vy = 0;
+              c.grounded = true;
+              const effectiveSlope = p.slope + gameState.balanceAngle * 0.35;
+              c.vx += Math.sin((effectiveSlope * Math.PI) / 180) * 165 * dt;
+              c.vx *= Math.pow(0.55, dt);
+              c.tilt = effectiveSlope;
+              break;
+            }
+          }
+        }
+
+        c.x += c.vx * dt;
+        c.y += c.vy * dt;
+
+        // Tipping detection
+        if (Math.abs(c.tilt) > 22) {
+          c.tipped = true;
+          gameState.collisionFlash = 1;
+          gameState.failureReason = "Cargo load tipped over due to excessive inclination!";
+          gameState.gameStatus = GAME_STATUS.LOST;
+          return;
+        }
+
+        // Falling off platforms
+        if (c.y > CONFIG.LOGICAL_HEIGHT - 54) {
+          gameState.collisionFlash = 1;
+          gameState.failureReason = "Cargo load fell off the switchback!";
+          gameState.gameStatus = GAME_STATUS.LOST;
+          return;
+        }
+      }
     }
 
     function update(dt) {
@@ -218,97 +283,54 @@
       switch (gameState.gameStatus) {
         case GAME_STATUS.MENU: {
           const hit = checkButtons([btns.startGame, btns.levelSelect, btns.instructions]);
-          if (hit === btns.startGame || keysJustPressed.has("Enter") || keysJustPressed.has("Space")) {
-            startLevel(1);
-          } else if (hit === btns.levelSelect) {
-            gameState.gameStatus = GAME_STATUS.LEVEL_SELECT;
-          } else if (hit === btns.instructions) {
-            gameState.gameStatus = GAME_STATUS.INSTRUCTIONS;
-          }
+          if (hit === btns.startGame || keysJustPressed.has("Enter") || keysJustPressed.has("Space")) startLevel(1);
+          else if (hit === btns.levelSelect) gameState.gameStatus = GAME_STATUS.LEVEL_SELECT;
+          else if (hit === btns.instructions) gameState.gameStatus = GAME_STATUS.INSTRUCTIONS;
           break;
         }
         case GAME_STATUS.LEVEL_SELECT: {
           const hit = checkButtons([btns.lvl1Btn, btns.lvl2Btn, btns.backMenu]);
           if (hit === btns.lvl1Btn) startLevel(1);
           else if (hit === btns.lvl2Btn) startLevel(2);
-          else if (hit === btns.backMenu || keysJustPressed.has("Escape")) {
-            gameState.gameStatus = GAME_STATUS.MENU;
-          }
+          else if (hit === btns.backMenu || keysJustPressed.has("Escape")) gameState.gameStatus = GAME_STATUS.MENU;
           break;
         }
         case GAME_STATUS.INSTRUCTIONS: {
           const hit = checkButtons([btns.backMenu]);
-          if (hit === btns.backMenu || keysJustPressed.has("Escape") || keysJustPressed.has("Enter")) {
-            gameState.gameStatus = GAME_STATUS.MENU;
-          }
+          if (hit === btns.backMenu || keysJustPressed.has("Escape") || keysJustPressed.has("Enter")) gameState.gameStatus = GAME_STATUS.MENU;
           break;
         }
         case GAME_STATUS.PLAYING: {
           const hit = checkButtons([btns.pause, btns.restart]);
           if (hit === btns.pause || keysJustPressed.has("KeyP") || keysJustPressed.has("Escape")) {
-            gameState.isPaused = true;
-            gameState.gameStatus = GAME_STATUS.PAUSED;
+            gameState.isPaused = true; gameState.gameStatus = GAME_STATUS.PAUSED;
           } else if (hit === btns.restart || keysJustPressed.has("KeyR")) {
             startLevel(gameState.currentLevel);
           } else {
             gameState.timer = Math.max(0, gameState.timer - dt);
             updateBalancing(dt);
+            updateCargoPhysics(dt);
           }
           break;
         }
         case GAME_STATUS.PAUSED: {
           const hit = checkButtons([btns.resume, btns.pauseRestart, btns.pauseMenu]);
           if (hit === btns.resume || keysJustPressed.has("KeyP") || keysJustPressed.has("Escape")) {
-            gameState.isPaused = false;
-            gameState.gameStatus = GAME_STATUS.PLAYING;
-          } else if (hit === btns.pauseRestart || keysJustPressed.has("KeyR")) {
-            startLevel(gameState.currentLevel);
-          } else if (hit === btns.pauseMenu) {
-            gameState.isPaused = false;
-            gameState.gameStatus = GAME_STATUS.MENU;
-          }
+            gameState.isPaused = false; gameState.gameStatus = GAME_STATUS.PLAYING;
+          } else if (hit === btns.pauseRestart || keysJustPressed.has("KeyR")) startLevel(gameState.currentLevel);
+          else if (hit === btns.pauseMenu) { gameState.isPaused = false; gameState.gameStatus = GAME_STATUS.MENU; }
+          break;
+        }
+        case GAME_STATUS.LOST: {
+          const hit = checkButtons([btns.pauseRestart, btns.pauseMenu]);
+          if (hit === btns.pauseRestart || keysJustPressed.has("KeyR") || keysJustPressed.has("Enter")) startLevel(gameState.currentLevel);
+          else if (hit === btns.pauseMenu || keysJustPressed.has("Escape")) gameState.gameStatus = GAME_STATUS.MENU;
           break;
         }
       }
 
       mouse.justPressed = false;
       keysJustPressed.clear();
-    }
-
-    function updateBalancing(dt) {
-      const inc = gameState.inclinometer;
-
-      // Keyboard plumb-bob movement (A/D or ArrowLeft/ArrowRight)
-      let moveDir = 0;
-      if (keysDown.has("KeyA") || keysDown.has("ArrowLeft")) moveDir -= 1;
-      if (keysDown.has("KeyD") || keysDown.has("ArrowRight")) moveDir += 1;
-
-      if (moveDir !== 0) {
-        gameState.plumbBobOffset += moveDir * 1.35 * dt;
-      } else if (mouse.isDown && mouse.y >= inc.cy - 90 && mouse.y <= inc.cy + 90) {
-        // Direct mouse positioning along the balance beam
-        const targetOffset = (mouse.x - inc.cx) / inc.beamHalfLen;
-        gameState.plumbBobOffset += (targetOffset - gameState.plumbBobOffset) * Math.min(1, dt * 10);
-      }
-
-      gameState.plumbBobOffset = Math.max(-1, Math.min(1, gameState.plumbBobOffset));
-
-      // Balance beam physics: plumb-bob torque + slight ambient lab vibration + damping
-      const ambientDisturbance = Math.sin(gameState.elapsedTime * 1.4) * 3.5;
-      const torque = gameState.plumbBobOffset * 48 + ambientDisturbance - gameState.balanceAngle * 1.35;
-      gameState.angularVelocity += torque * dt;
-      gameState.angularVelocity *= Math.pow(0.22, dt);
-      gameState.balanceAngle += gameState.angularVelocity * dt;
-      gameState.balanceAngle = Math.max(-inc.maxAngle, Math.min(inc.maxAngle, gameState.balanceAngle));
-
-      // Stability calculation (100% when centered inside safeAngle, drops outside)
-      const absAngle = Math.abs(gameState.balanceAngle);
-      if (absAngle <= inc.safeAngle) {
-        gameState.stability = Math.min(100, gameState.stability + 20 * dt);
-      } else {
-        const excess = (absAngle - inc.safeAngle) / (inc.maxAngle - inc.safeAngle);
-        gameState.stability = Math.max(0, gameState.stability - (18 + excess * 35) * dt);
-      }
     }
 
     function drawButton(btn, accent) {
@@ -320,76 +342,39 @@
       ctx.strokeRect(btn.x, btn.y, btn.width, btn.height);
       ctx.fillStyle = PALETTE.text;
       ctx.font = "bold " + (btn.height > 40 ? 16 : 12) + "px 'Segoe UI', sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
       ctx.fillText(btn.label, btn.x + btn.width / 2, btn.y + btn.height / 2);
     }
 
     function drawVacuumTube(x, y, w, h, phaseOffset) {
       const pulse = 0.72 + 0.28 * Math.sin(gameState.elapsedTime * 3.2 + phaseOffset);
-      ctx.fillStyle = PALETTE.glassTint;
-      ctx.fillRect(x, y, w, h);
-      ctx.strokeStyle = PALETTE.glassRim;
-      ctx.lineWidth = 2;
-      ctx.strokeRect(x, y, w, h);
-
+      ctx.fillStyle = PALETTE.glassTint; ctx.fillRect(x, y, w, h);
+      ctx.strokeStyle = PALETTE.glassRim; ctx.lineWidth = 2; ctx.strokeRect(x, y, w, h);
       ctx.fillStyle = PALETTE.steelLight;
-      ctx.fillRect(x - 4, y - 8, w + 8, 12);
-      ctx.fillRect(x - 4, y + h - 4, w + 8, 12);
-
+      ctx.fillRect(x - 4, y - 8, w + 8, 12); ctx.fillRect(x - 4, y + h - 4, w + 8, 12);
       ctx.save();
-      ctx.shadowColor = PALETTE.amber;
-      ctx.shadowBlur = 16 * pulse;
-      ctx.strokeStyle = "rgba(255, 154, 46, " + (0.6 + 0.4 * pulse) + ")";
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      const cx = x + w / 2;
-      ctx.moveTo(cx, y + h - 12);
-      for (let py = y + h - 22; py >= y + 20; py -= 14) {
-        const dir = ((py / 14) | 0) % 2 === 0 ? -1 : 1;
-        ctx.lineTo(cx + dir * (w * 0.22), py);
-      }
-      ctx.lineTo(cx, y + 12);
-      ctx.stroke();
-      ctx.restore();
+      ctx.shadowColor = PALETTE.amber; ctx.shadowBlur = 16 * pulse;
+      ctx.strokeStyle = "rgba(255, 154, 46, " + (0.6 + 0.4 * pulse) + ")"; ctx.lineWidth = 3;
+      ctx.beginPath(); const cx = x + w / 2; ctx.moveTo(cx, y + h - 12);
+      for (let py = y + h - 22; py >= y + 20; py -= 14) ctx.lineTo(cx + (((py / 14) | 0) % 2 === 0 ? -1 : 1) * (w * 0.22), py);
+      ctx.lineTo(cx, y + 12); ctx.stroke(); ctx.restore();
     }
 
     function drawLabEnvironment() {
-      const w = CONFIG.LOGICAL_WIDTH;
-      const h = CONFIG.LOGICAL_HEIGHT;
+      const w = CONFIG.LOGICAL_WIDTH, h = CONFIG.LOGICAL_HEIGHT;
       const bg = ctx.createRadialGradient(w * 0.5, h * 0.45, 90, w * 0.5, h * 0.5, w * 0.75);
-      bg.addColorStop(0, PALETTE.charcoalMid);
-      bg.addColorStop(1, PALETTE.charcoalDeep);
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, w, h);
-
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.035)";
-      ctx.lineWidth = 1;
-      for (let gx = 80; gx < w; gx += 80) {
-        ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke();
-      }
-      for (let gy = 80; gy < h; gy += 80) {
-        ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
-      }
-
-      ctx.strokeStyle = PALETTE.wireCopper;
-      ctx.lineWidth = 5;
-      ctx.beginPath();
-      ctx.moveTo(40, 120); ctx.lineTo(180, 120); ctx.lineTo(220, 175);
-      ctx.moveTo(w - 40, 120); ctx.lineTo(w - 180, 120); ctx.lineTo(w - 220, 175);
-      ctx.stroke();
-
-      drawVacuumTube(90, 150, 44, 150, 0.0);
-      drawVacuumTube(155, 165, 38, 135, 1.4);
-      drawVacuumTube(w - 134, 150, 44, 150, 0.7);
-      drawVacuumTube(w - 193, 165, 38, 135, 2.1);
-
-      ctx.fillStyle = PALETTE.steelDark;
-      ctx.fillRect(0, h - 54, w, 54);
-      ctx.strokeStyle = PALETTE.steelLight;
-      ctx.lineWidth = 2;
-      ctx.strokeRect(20, 20, w - 40, h - 40);
-
+      bg.addColorStop(0, PALETTE.charcoalMid); bg.addColorStop(1, PALETTE.charcoalDeep);
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.035)"; ctx.lineWidth = 1;
+      for (let gx = 80; gx < w; gx += 80) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke(); }
+      for (let gy = 80; gy < h; gy += 80) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke(); }
+      ctx.strokeStyle = PALETTE.wireCopper; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.moveTo(40, 120); ctx.lineTo(180, 120); ctx.lineTo(220, 175);
+      ctx.moveTo(w - 40, 120); ctx.lineTo(w - 180, 120); ctx.lineTo(w - 220, 175); ctx.stroke();
+      drawVacuumTube(90, 150, 44, 150, 0.0); drawVacuumTube(155, 165, 38, 135, 1.4);
+      drawVacuumTube(w - 134, 150, 44, 150, 0.7); drawVacuumTube(w - 193, 165, 38, 135, 2.1);
+      ctx.fillStyle = PALETTE.steelDark; ctx.fillRect(0, h - 54, w, 54);
+      ctx.strokeStyle = PALETTE.steelLight; ctx.lineWidth = 2; ctx.strokeRect(20, 20, w - 40, h - 40);
       for (let i = 0; i < gameState.ambientSparks.length; i++) {
         const s = gameState.ambientSparks[i];
         ctx.fillStyle = "rgba(255, 168, 76, " + s.alpha + ")";
@@ -397,214 +382,137 @@
       }
     }
 
-    function drawMenu() {
-      const cx = CONFIG.LOGICAL_WIDTH / 2;
-      ctx.fillStyle = PALETTE.amber;
-      ctx.font = "bold 46px 'Segoe UI', sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(CONFIG.GAME_ID + ": " + CONFIG.GAME_TITLE, cx, 185);
+    function drawPlatformsAndCargos() {
+      gameState.platforms.forEach(function (p) {
+        ctx.save();
+        ctx.translate(p.x + p.width / 2, p.y);
+        ctx.rotate((p.slope * Math.PI) / 180);
+        ctx.fillStyle = PALETTE.steelLight;
+        ctx.fillRect(-p.width / 2, 0, p.width, p.height);
+        ctx.strokeStyle = PALETTE.amber;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(-p.width / 2, 0, p.width, p.height);
+        ctx.restore();
+      });
 
-      ctx.fillStyle = PALETTE.textMuted;
-      ctx.font = "18px 'Segoe UI', sans-serif";
-      ctx.fillText(CONFIG.SUBTITLE, cx, 236);
-
-      const btns = gameState.uiButtons;
-      drawButton(btns.startGame, "#5c3614");
-      drawButton(btns.levelSelect, "#2c3442");
-      drawButton(btns.instructions, "#2c3442");
-    }
-
-    function drawLevelSelect() {
-      const cx = CONFIG.LOGICAL_WIDTH / 2;
-      ctx.fillStyle = PALETTE.amber;
-      ctx.font = "bold 34px 'Segoe UI', sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText("SELECT LABORATORY STAGE", cx, 195);
-
-      const btns = gameState.uiButtons;
-      drawButton(btns.lvl1Btn, "#5c3614");
-      ctx.fillStyle = PALETTE.textMuted;
-      ctx.font = "14px 'Segoe UI', sans-serif";
-      ctx.fillText("Guided Starter Calibration", btns.lvl1Btn.x + 130, btns.lvl1Btn.y + 106);
-
-      drawButton(btns.lvl2Btn, "#423226");
-      ctx.fillText("Dual-Target Split Lanes", btns.lvl2Btn.x + 130, btns.lvl2Btn.y + 106);
-
-      drawButton(btns.backMenu);
-    }
-
-    function drawInstructions() {
-      const cx = CONFIG.LOGICAL_WIDTH / 2;
-      ctx.fillStyle = PALETTE.panelBg;
-      ctx.fillRect(230, 105, 820, 445);
-      ctx.strokeStyle = PALETTE.amber;
-      ctx.lineWidth = 2;
-      ctx.strokeRect(230, 105, 820, 445);
-
-      ctx.fillStyle = PALETTE.amber;
-      ctx.font = "bold 30px 'Segoe UI', sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText("LABORATORY CALIBRATION MANUAL", cx, 155);
-
-      const lines = [
-        "• Balance the tungsten-glow inclinometer plumb-bob to steady loads.",
-        "• Grade steep switchbacks carefully to prevent cargo from tipping.",
-        "• Distribute supply between the Left and Right output chutes.",
-        "• Monitor glass anode temperatures and cool before overheating.",
-        "• Controls: A/D or Left/Right (Balance), W/S (Grade), P (Pause), R (Restart)."
-      ];
-      ctx.fillStyle = PALETTE.text;
-      ctx.font = "16px 'Segoe UI', sans-serif";
-      lines.forEach(function (l, i) { ctx.fillText(l, cx, 225 + i * 48); });
-
-      drawButton(gameState.uiButtons.backMenu);
-    }
-
-    function drawHud() {
-      const w = CONFIG.LOGICAL_WIDTH;
-      ctx.fillStyle = PALETTE.panelBg;
-      ctx.fillRect(20, 12, w - 40, 46);
-      ctx.strokeStyle = PALETTE.steelLight;
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(20, 12, w - 40, 46);
-
-      ctx.fillStyle = PALETTE.amber;
-      ctx.font = "bold 15px 'Segoe UI', sans-serif";
-      ctx.textAlign = "left";
-      ctx.textBaseline = "middle";
-      ctx.fillText("LEVEL " + gameState.currentLevel, 36, 35);
-
-      ctx.fillStyle = gameState.timer <= 15 ? PALETTE.danger : PALETTE.text;
-      ctx.fillText("TIMER: " + gameState.timer.toFixed(1) + "s", 145, 35);
-
-      ctx.fillStyle = PALETTE.cyan;
-      ctx.fillText("BALANCE: " + gameState.balanceAngle.toFixed(1) + "\u00B0", 290, 35);
-
-      ctx.fillStyle = PALETTE.green;
-      ctx.fillText("THROUGHPUT L/R: " + gameState.leftThroughput + " / " + gameState.rightThroughput, 465, 35);
-
-      ctx.fillStyle = gameState.anodeTemp >= 85 ? PALETTE.danger : PALETTE.amber;
-      ctx.fillText("ANODE TEMP: " + Math.round(gameState.anodeTemp) + "\u00B0C", 735, 35);
-
-      drawButton(gameState.uiButtons.pause, "#3b4252");
-      drawButton(gameState.uiButtons.restart, "#6e2c2c");
+      gameState.cargos.forEach(function (c) {
+        ctx.save();
+        ctx.translate(c.x + c.width / 2, c.y + c.height / 2);
+        ctx.rotate((c.tilt * Math.PI) / 180);
+        ctx.fillStyle = c.tipped ? PALETTE.danger : PALETTE.amber;
+        ctx.fillRect(-c.width / 2, -c.height / 2, c.width, c.height);
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(-c.width / 2, -c.height / 2, c.width, c.height);
+        ctx.restore();
+      });
     }
 
     function drawInclinometer() {
       const inc = gameState.inclinometer;
       const rad = (gameState.balanceAngle * Math.PI) / 180;
-      const absAngle = Math.abs(gameState.balanceAngle);
-      const isSafe = absAngle <= inc.safeAngle;
+      const isSafe = Math.abs(gameState.balanceAngle) <= inc.safeAngle;
 
-      // Pedestal base
-      ctx.fillStyle = PALETTE.steelDark;
-      ctx.fillRect(inc.cx - 46, inc.cy + 14, 92, 56);
-      ctx.strokeStyle = PALETTE.steelLight;
-      ctx.lineWidth = 2;
-      ctx.strokeRect(inc.cx - 46, inc.cy + 14, 92, 56);
+      ctx.fillStyle = PALETTE.steelDark; ctx.fillRect(inc.cx - 46, inc.cy + 14, 92, 56);
+      ctx.strokeStyle = PALETTE.steelLight; ctx.lineWidth = 2; ctx.strokeRect(inc.cx - 46, inc.cy + 14, 92, 56);
 
-      // Tungsten-glow calibration arc
       ctx.save();
-      ctx.strokeStyle = "rgba(255, 154, 46, 0.25)";
-      ctx.lineWidth = 6;
-      ctx.beginPath();
-      ctx.arc(inc.cx, inc.cy, 88, Math.PI * 1.15, Math.PI * 1.85);
-      ctx.stroke();
-
-      // Safe band arc
+      ctx.strokeStyle = "rgba(255, 154, 46, 0.25)"; ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.arc(inc.cx, inc.cy, 88, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke();
       ctx.strokeStyle = isSafe ? "rgba(74, 222, 128, 0.55)" : "rgba(248, 113, 113, 0.65)";
-      ctx.lineWidth = 6;
-      ctx.beginPath();
-      ctx.arc(inc.cx, inc.cy, 88, Math.PI * 1.4, Math.PI * 1.6);
-      ctx.stroke();
+      ctx.beginPath(); ctx.arc(inc.cx, inc.cy, 88, Math.PI * 1.4, Math.PI * 1.6); ctx.stroke();
       ctx.restore();
 
-      // Rotating balance beam
       ctx.save();
-      ctx.translate(inc.cx, inc.cy);
-      ctx.rotate(rad);
-
-      ctx.shadowColor = isSafe ? PALETTE.amber : PALETTE.danger;
-      ctx.shadowBlur = 12;
-      ctx.fillStyle = PALETTE.steelLight;
-      ctx.fillRect(-inc.beamHalfLen, -7, inc.beamHalfLen * 2, 14);
-      ctx.strokeStyle = isSafe ? PALETTE.amber : PALETTE.danger;
-      ctx.lineWidth = 2;
+      ctx.translate(inc.cx, inc.cy); ctx.rotate(rad);
+      ctx.shadowColor = isSafe ? PALETTE.amber : PALETTE.danger; ctx.shadowBlur = 12;
+      ctx.fillStyle = PALETTE.steelLight; ctx.fillRect(-inc.beamHalfLen, -7, inc.beamHalfLen * 2, 14);
+      ctx.strokeStyle = isSafe ? PALETTE.amber : PALETTE.danger; ctx.lineWidth = 2;
       ctx.strokeRect(-inc.beamHalfLen, -7, inc.beamHalfLen * 2, 14);
 
-      // Movable plumb-bob assembly on the beam
       const bobX = gameState.plumbBobOffset * (inc.beamHalfLen - 18);
-      ctx.fillStyle = PALETTE.amber;
-      ctx.beginPath();
-      ctx.arc(bobX, 0, 13, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-
-      // Hanging plumb-line & weight
-      ctx.strokeStyle = PALETTE.glassRim;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(bobX, 13);
-      ctx.lineTo(bobX, 46);
-      ctx.stroke();
-
+      ctx.fillStyle = PALETTE.amber; ctx.beginPath(); ctx.arc(bobX, 0, 13, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.strokeStyle = PALETTE.glassRim; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(bobX, 13); ctx.lineTo(bobX, 46); ctx.stroke();
       ctx.fillStyle = PALETTE.tungsten;
-      ctx.beginPath();
-      ctx.moveTo(bobX - 8, 46);
-      ctx.lineTo(bobX + 8, 46);
-      ctx.lineTo(bobX, 62);
-      ctx.closePath();
-      ctx.fill();
+      ctx.beginPath(); ctx.moveTo(bobX - 8, 46); ctx.lineTo(bobX + 8, 46); ctx.lineTo(bobX, 62); ctx.closePath(); ctx.fill();
       ctx.restore();
 
-      // Central pivot hub
-      ctx.fillStyle = PALETTE.amber;
-      ctx.beginPath();
-      ctx.arc(inc.cx, inc.cy, 10, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Stability bar & controls hint
-      const barW = 240;
-      const barX = inc.cx - barW / 2;
-      const barY = inc.cy + 80;
-      ctx.fillStyle = "rgba(255, 255, 255, 0.1)";
-      ctx.fillRect(barX, barY, barW, 12);
-      ctx.fillStyle = isSafe ? PALETTE.green : PALETTE.danger;
-      ctx.fillRect(barX, barY, barW * (gameState.stability / 100), 12);
-      ctx.strokeStyle = PALETTE.steelLight;
-      ctx.lineWidth = 1;
-      ctx.strokeRect(barX, barY, barW, 12);
-
-      ctx.fillStyle = PALETTE.textMuted;
-      ctx.font = "bold 12px 'Segoe UI', sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText(
-        "STABILITY: " + Math.round(gameState.stability) + "%  |  [A/D] or Drag Beam to Balance Plumb-Bob",
-        inc.cx,
-        barY + 26
-      );
+      ctx.fillStyle = PALETTE.amber; ctx.beginPath(); ctx.arc(inc.cx, inc.cy, 10, 0, Math.PI * 2); ctx.fill();
     }
 
-    function drawPauseModal() {
-      ctx.fillStyle = "rgba(10, 12, 16, 0.72)";
-      ctx.fillRect(0, 0, CONFIG.LOGICAL_WIDTH, CONFIG.LOGICAL_HEIGHT);
-      ctx.fillStyle = PALETTE.panelBg;
-      ctx.fillRect(420, 210, 440, 320);
-      ctx.strokeStyle = PALETTE.amber;
-      ctx.lineWidth = 2.5;
-      ctx.strokeRect(420, 210, 440, 320);
+    function drawHud() {
+      const w = CONFIG.LOGICAL_WIDTH;
+      ctx.fillStyle = PALETTE.panelBg; ctx.fillRect(20, 12, w - 40, 46);
+      ctx.strokeStyle = PALETTE.steelLight; ctx.lineWidth = 1.5; ctx.strokeRect(20, 12, w - 40, 46);
+      ctx.fillStyle = PALETTE.amber; ctx.font = "bold 15px 'Segoe UI', sans-serif";
+      ctx.textAlign = "left"; ctx.textBaseline = "middle";
+      ctx.fillText("LEVEL " + gameState.currentLevel, 36, 35);
+      ctx.fillStyle = gameState.timer <= 15 ? PALETTE.danger : PALETTE.text;
+      ctx.fillText("TIMER: " + gameState.timer.toFixed(1) + "s", 145, 35);
+      ctx.fillStyle = PALETTE.cyan;
+      ctx.fillText("BALANCE: " + gameState.balanceAngle.toFixed(1) + "\u00B0", 290, 35);
+      ctx.fillStyle = PALETTE.green;
+      ctx.fillText("THROUGHPUT L/R: " + gameState.leftThroughput + " / " + gameState.rightThroughput, 465, 35);
+      ctx.fillStyle = gameState.anodeTemp >= 85 ? PALETTE.danger : PALETTE.amber;
+      ctx.fillText("ANODE TEMP: " + Math.round(gameState.anodeTemp) + "\u00B0C", 735, 35);
+      drawButton(gameState.uiButtons.pause, "#3b4252");
+      drawButton(gameState.uiButtons.restart, "#6e2c2c");
 
-      ctx.fillStyle = PALETTE.amber;
-      ctx.font = "bold 30px 'Segoe UI', sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText("SIMULATION PAUSED", CONFIG.LOGICAL_WIDTH / 2, 265);
+      if (gameState.collisionFlash > 0) {
+        ctx.fillStyle = "rgba(248, 113, 113, " + gameState.collisionFlash * 0.25 + ")";
+        ctx.fillRect(0, 0, w, CONFIG.LOGICAL_HEIGHT);
+      }
+    }
 
-      drawButton(gameState.uiButtons.resume, "#5c3614");
-      drawButton(gameState.uiButtons.pauseRestart, "#3b4252");
-      drawButton(gameState.uiButtons.pauseMenu, "#3b4252");
+    function drawMenu() {
+      const cx = CONFIG.LOGICAL_WIDTH / 2;
+      ctx.fillStyle = PALETTE.amber; ctx.font = "bold 46px 'Segoe UI', sans-serif";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(CONFIG.GAME_ID + ": " + CONFIG.GAME_TITLE, cx, 185);
+      ctx.fillStyle = PALETTE.textMuted; ctx.font = "18px 'Segoe UI', sans-serif";
+      ctx.fillText(CONFIG.SUBTITLE, cx, 236);
+      drawButton(gameState.uiButtons.startGame, "#5c3614");
+      drawButton(gameState.uiButtons.levelSelect, "#2c3442");
+      drawButton(gameState.uiButtons.instructions, "#2c3442");
+    }
+
+    function drawLevelSelect() {
+      const cx = CONFIG.LOGICAL_WIDTH / 2;
+      ctx.fillStyle = PALETTE.amber; ctx.font = "bold 34px 'Segoe UI', sans-serif";
+      ctx.textAlign = "center"; ctx.fillText("SELECT LABORATORY STAGE", cx, 195);
+      drawButton(gameState.uiButtons.lvl1Btn, "#5c3614");
+      drawButton(gameState.uiButtons.lvl2Btn, "#423226");
+      drawButton(gameState.uiButtons.backMenu);
+    }
+
+    function drawInstructions() {
+      const cx = CONFIG.LOGICAL_WIDTH / 2;
+      ctx.fillStyle = PALETTE.panelBg; ctx.fillRect(230, 105, 820, 445);
+      ctx.strokeStyle = PALETTE.amber; ctx.lineWidth = 2; ctx.strokeRect(230, 105, 820, 445);
+      ctx.fillStyle = PALETTE.amber; ctx.font = "bold 30px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
+      ctx.fillText("LABORATORY CALIBRATION MANUAL", cx, 155);
+      ctx.fillStyle = PALETTE.text; ctx.font = "16px 'Segoe UI', sans-serif";
+      [
+        "• Balance the tungsten-glow inclinometer plumb-bob to steady loads.",
+        "• Grade steep switchbacks carefully to prevent cargo from tipping.",
+        "• Distribute supply between the Left and Right output chutes.",
+        "• Monitor glass anode temperatures and cool before overheating.",
+        "• Controls: A/D or Left/Right (Balance), W/S (Grade), P (Pause), R (Restart)."
+      ].forEach(function (l, i) { ctx.fillText(l, cx, 225 + i * 48); });
+      drawButton(gameState.uiButtons.backMenu);
+    }
+
+    function drawModal(title, subtitle, btns, accent) {
+      ctx.fillStyle = "rgba(10, 12, 16, 0.72)"; ctx.fillRect(0, 0, CONFIG.LOGICAL_WIDTH, CONFIG.LOGICAL_HEIGHT);
+      ctx.fillStyle = PALETTE.panelBg; ctx.fillRect(390, 200, 500, 330);
+      ctx.strokeStyle = accent || PALETTE.amber; ctx.lineWidth = 2.5; ctx.strokeRect(390, 200, 500, 330);
+      ctx.fillStyle = accent || PALETTE.amber; ctx.font = "bold 30px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
+      ctx.fillText(title, CONFIG.LOGICAL_WIDTH / 2, 255);
+      ctx.fillStyle = PALETTE.textMuted; ctx.font = "15px 'Segoe UI', sans-serif";
+      ctx.fillText(subtitle, CONFIG.LOGICAL_WIDTH / 2, 295);
+      btns.forEach(function (b) { drawButton(b); });
     }
 
     function render() {
@@ -613,9 +521,14 @@
       else if (gameState.gameStatus === GAME_STATUS.LEVEL_SELECT) drawLevelSelect();
       else if (gameState.gameStatus === GAME_STATUS.INSTRUCTIONS) drawInstructions();
       else {
+        drawPlatformsAndCargos();
         drawInclinometer();
         drawHud();
-        if (gameState.gameStatus === GAME_STATUS.PAUSED) drawPauseModal();
+        if (gameState.gameStatus === GAME_STATUS.PAUSED) {
+          drawModal("SIMULATION PAUSED", "Timer: " + gameState.timer.toFixed(1) + "s", [gameState.uiButtons.resume, gameState.uiButtons.pauseRestart, gameState.uiButtons.pauseMenu], PALETTE.amber);
+        } else if (gameState.gameStatus === GAME_STATUS.LOST) {
+          drawModal("CALIBRATION FAILED", gameState.failureReason, [gameState.uiButtons.pauseRestart, gameState.uiButtons.pauseMenu], PALETTE.danger);
+        }
       }
     }
 
@@ -625,7 +538,6 @@
       const rawDt = (timestamp - lastTimestamp) / 1000;
       lastTimestamp = timestamp;
       const dt = Math.min(Math.max(rawDt, 0), CONFIG.MAX_DT);
-
       update(dt);
       render();
       global.requestAnimationFrame(frameLoop);
@@ -636,12 +548,8 @@
     global.requestAnimationFrame(frameLoop);
 
     return {
-      CONFIG: CONFIG,
-      GAME_STATUS: GAME_STATUS,
-      gameState: gameState,
-      startLevel: startLevel,
-      update: update,
-      render: render,
+      CONFIG: CONFIG, GAME_STATUS: GAME_STATUS, gameState: gameState,
+      startLevel: startLevel, update: update, render: render,
       _testClick: function (x, y) { mouse.x = x; mouse.y = y; mouse.justPressed = true; }
     };
   }
