@@ -1,6 +1,6 @@
 /**
  * G1258: Filament Inclinometer
- * Phase 02: Vacuum Tube Laboratory Environment
+ * Phase 03: Main Menu, Level Selection, Instructions & HUD
  */
 (function (global) {
   "use strict";
@@ -8,9 +8,18 @@
   const CONFIG = Object.freeze({
     GAME_ID: "G1258",
     GAME_TITLE: "FILAMENT INCLINOMETER",
+    SUBTITLE: "Vacuum Tube Balance & Switchback Calibration",
     LOGICAL_WIDTH: 1280,
     LOGICAL_HEIGHT: 720,
     MAX_DT: 0.05
+  });
+
+  const GAME_STATUS = Object.freeze({
+    MENU: "menu",
+    LEVEL_SELECT: "levelSelect",
+    INSTRUCTIONS: "instructions",
+    PLAYING: "playing",
+    PAUSED: "paused"
   });
 
   const PALETTE = Object.freeze({
@@ -20,20 +29,44 @@
     steelLight: "#39414f",
     amber: "#ff9a2e",
     tungsten: "#ff6b1a",
+    cyan: "#4dd0e1",
+    green: "#4ade80",
+    danger: "#f87171",
     glassTint: "rgba(165, 210, 235, 0.14)",
     glassRim: "rgba(210, 235, 250, 0.38)",
     wireCopper: "#7d4e2d",
+    panelBg: "rgba(18, 22, 29, 0.9)",
+    text: "#f3e8d2",
     textMuted: "#9aa5b5"
   });
 
   const gameState = {
-    phase: 2,
+    phase: 3,
     currentLevel: 1,
-    gameStatus: "boot",
+    gameStatus: GAME_STATUS.MENU,
     isPaused: false,
+    timer: 90,
+    balanceAngle: 0,
+    leftThroughput: 0,
+    rightThroughput: 0,
+    anodeTemp: 42,
     elapsedTime: 0,
     frameCount: 0,
-    ambientSparks: []
+    hoveredId: null,
+    ambientSparks: [],
+    uiButtons: {
+      startGame: { id: "btn-start", x: 490, y: 330, width: 300, height: 52, label: "START GAME" },
+      levelSelect: { id: "btn-levels", x: 490, y: 396, width: 300, height: 48, label: "LEVEL SELECTION" },
+      instructions: { id: "btn-inst", x: 490, y: 458, width: 300, height: 48, label: "INSTRUCTIONS" },
+      backMenu: { id: "btn-back", x: 515, y: 585, width: 250, height: 48, label: "MAIN MENU" },
+      lvl1Btn: { id: "btn-lvl1", x: 350, y: 280, width: 260, height: 145, label: "LEVEL 1" },
+      lvl2Btn: { id: "btn-lvl2", x: 670, y: 280, width: 260, height: 145, label: "LEVEL 2" },
+      pause: { id: "btn-pause", x: 1054, y: 18, width: 92, height: 34, label: "PAUSE" },
+      restart: { id: "btn-restart", x: 1156, y: 18, width: 96, height: 34, label: "RESTART" },
+      resume: { id: "btn-resume", x: 515, y: 330, width: 250, height: 48, label: "RESUME" },
+      pauseRestart: { id: "btn-p-restart", x: 515, y: 392, width: 250, height: 48, label: "RESTART" },
+      pauseMenu: { id: "btn-p-menu", x: 515, y: 454, width: 250, height: 48, label: "MAIN MENU" }
+    }
   };
 
   function initAmbientSparks() {
@@ -51,13 +84,57 @@
     gameState.ambientSparks = sparks;
   }
 
+  function pointInRect(px, py, rect) {
+    return px >= rect.x && px <= rect.x + rect.width && py >= rect.y && py <= rect.y + rect.height;
+  }
+
+  function startLevel(levelNum) {
+    gameState.currentLevel = levelNum;
+    gameState.timer = levelNum === 1 ? 90 : 75;
+    gameState.balanceAngle = 0;
+    gameState.leftThroughput = 0;
+    gameState.rightThroughput = 0;
+    gameState.anodeTemp = 42;
+    gameState.isPaused = false;
+    gameState.gameStatus = GAME_STATUS.PLAYING;
+  }
+
   function createRuntime(canvas, stageContainer) {
     const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      throw new Error("Could not acquire 2D rendering context.");
-    }
+    if (!ctx) throw new Error("Could not acquire 2D rendering context.");
 
     initAmbientSparks();
+
+    const mouse = { x: CONFIG.LOGICAL_WIDTH / 2, y: CONFIG.LOGICAL_HEIGHT / 2, justPressed: false };
+    const keysJustPressed = new Set();
+
+    function toLogical(clientX, clientY) {
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return { x: mouse.x, y: mouse.y };
+      return {
+        x: (clientX - rect.left) * (CONFIG.LOGICAL_WIDTH / rect.width),
+        y: (clientY - rect.top) * (CONFIG.LOGICAL_HEIGHT / rect.height)
+      };
+    }
+
+    canvas.addEventListener("mousemove", function (e) {
+      const p = toLogical(e.clientX, e.clientY);
+      mouse.x = p.x;
+      mouse.y = p.y;
+    });
+
+    canvas.addEventListener("mousedown", function (e) {
+      if (e.button !== 0) return;
+      const p = toLogical(e.clientX, e.clientY);
+      mouse.x = p.x;
+      mouse.y = p.y;
+      mouse.justPressed = true;
+    });
+
+    global.addEventListener("keydown", function (e) {
+      if (e.code === "Space" || e.code === "Enter") e.preventDefault();
+      keysJustPressed.add(e.code);
+    });
 
     function handleResize() {
       const padding = 24;
@@ -78,36 +155,119 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
 
+    function checkButtons(btnList) {
+      for (let i = 0; i < btnList.length; i++) {
+        const b = btnList[i];
+        if (pointInRect(mouse.x, mouse.y, b)) {
+          gameState.hoveredId = b.id;
+          if (mouse.justPressed) return b;
+        }
+      }
+      return null;
+    }
+
     function update(dt) {
       gameState.elapsedTime += dt;
       gameState.frameCount += 1;
+      gameState.hoveredId = null;
 
-      for (let i = 0; i < gameState.ambientSparks.length; i++) {
-        const s = gameState.ambientSparks[i];
-        s.x += s.vx * dt;
-        s.y += s.vy * dt;
-        if (s.y < 60) s.y = CONFIG.LOGICAL_HEIGHT - 70;
-        if (s.x < 40) s.x = CONFIG.LOGICAL_WIDTH - 40;
-        if (s.x > CONFIG.LOGICAL_WIDTH - 40) s.x = 40;
+      if (!gameState.isPaused) {
+        for (let i = 0; i < gameState.ambientSparks.length; i++) {
+          const s = gameState.ambientSparks[i];
+          s.x += s.vx * dt;
+          s.y += s.vy * dt;
+          if (s.y < 60) s.y = CONFIG.LOGICAL_HEIGHT - 70;
+          if (s.x < 40) s.x = CONFIG.LOGICAL_WIDTH - 40;
+          if (s.x > CONFIG.LOGICAL_WIDTH - 40) s.x = 40;
+        }
       }
+
+      const btns = gameState.uiButtons;
+      switch (gameState.gameStatus) {
+        case GAME_STATUS.MENU: {
+          const hit = checkButtons([btns.startGame, btns.levelSelect, btns.instructions]);
+          if (hit === btns.startGame || keysJustPressed.has("Enter") || keysJustPressed.has("Space")) {
+            startLevel(1);
+          } else if (hit === btns.levelSelect) {
+            gameState.gameStatus = GAME_STATUS.LEVEL_SELECT;
+          } else if (hit === btns.instructions) {
+            gameState.gameStatus = GAME_STATUS.INSTRUCTIONS;
+          }
+          break;
+        }
+        case GAME_STATUS.LEVEL_SELECT: {
+          const hit = checkButtons([btns.lvl1Btn, btns.lvl2Btn, btns.backMenu]);
+          if (hit === btns.lvl1Btn) startLevel(1);
+          else if (hit === btns.lvl2Btn) startLevel(2);
+          else if (hit === btns.backMenu || keysJustPressed.has("Escape")) {
+            gameState.gameStatus = GAME_STATUS.MENU;
+          }
+          break;
+        }
+        case GAME_STATUS.INSTRUCTIONS: {
+          const hit = checkButtons([btns.backMenu]);
+          if (hit === btns.backMenu || keysJustPressed.has("Escape") || keysJustPressed.has("Enter")) {
+            gameState.gameStatus = GAME_STATUS.MENU;
+          }
+          break;
+        }
+        case GAME_STATUS.PLAYING: {
+          const hit = checkButtons([btns.pause, btns.restart]);
+          if (hit === btns.pause || keysJustPressed.has("KeyP") || keysJustPressed.has("Escape")) {
+            gameState.isPaused = true;
+            gameState.gameStatus = GAME_STATUS.PAUSED;
+          } else if (hit === btns.restart || keysJustPressed.has("KeyR")) {
+            startLevel(gameState.currentLevel);
+          } else {
+            gameState.timer = Math.max(0, gameState.timer - dt);
+          }
+          break;
+        }
+        case GAME_STATUS.PAUSED: {
+          const hit = checkButtons([btns.resume, btns.pauseRestart, btns.pauseMenu]);
+          if (hit === btns.resume || keysJustPressed.has("KeyP") || keysJustPressed.has("Escape")) {
+            gameState.isPaused = false;
+            gameState.gameStatus = GAME_STATUS.PLAYING;
+          } else if (hit === btns.pauseRestart || keysJustPressed.has("KeyR")) {
+            startLevel(gameState.currentLevel);
+          } else if (hit === btns.pauseMenu) {
+            gameState.isPaused = false;
+            gameState.gameStatus = GAME_STATUS.MENU;
+          }
+          break;
+        }
+      }
+
+      mouse.justPressed = false;
+      keysJustPressed.clear();
+    }
+
+    function drawButton(btn, accent) {
+      const isHover = gameState.hoveredId === btn.id;
+      ctx.fillStyle = isHover ? (accent || "#3b4252") : PALETTE.steelDark;
+      ctx.fillRect(btn.x, btn.y, btn.width, btn.height);
+      ctx.strokeStyle = isHover ? PALETTE.amber : PALETTE.steelLight;
+      ctx.lineWidth = isHover ? 2.5 : 1.5;
+      ctx.strokeRect(btn.x, btn.y, btn.width, btn.height);
+      ctx.fillStyle = PALETTE.text;
+      ctx.font = "bold " + (btn.height > 40 ? 16 : 12) + "px 'Segoe UI', sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(btn.label, btn.x + btn.width / 2, btn.y + btn.height / 2);
     }
 
     function drawVacuumTube(x, y, w, h, phaseOffset) {
       const pulse = 0.72 + 0.28 * Math.sin(gameState.elapsedTime * 3.2 + phaseOffset);
-
-      // Glass cylinder
       ctx.fillStyle = PALETTE.glassTint;
       ctx.fillRect(x, y, w, h);
       ctx.strokeStyle = PALETTE.glassRim;
       ctx.lineWidth = 2;
       ctx.strokeRect(x, y, w, h);
 
-      // Metallic top & bottom caps
       ctx.fillStyle = PALETTE.steelLight;
       ctx.fillRect(x - 4, y - 8, w + 8, 12);
       ctx.fillRect(x - 4, y + h - 4, w + 8, 12);
 
-      // Tungsten filament coil inside
       ctx.save();
       ctx.shadowColor = PALETTE.amber;
       ctx.shadowBlur = 16 * pulse;
@@ -128,81 +288,174 @@
     function drawLabEnvironment() {
       const w = CONFIG.LOGICAL_WIDTH;
       const h = CONFIG.LOGICAL_HEIGHT;
-
-      // Industrial charcoal gradient backdrop
       const bg = ctx.createRadialGradient(w * 0.5, h * 0.45, 90, w * 0.5, h * 0.5, w * 0.75);
       bg.addColorStop(0, PALETTE.charcoalMid);
       bg.addColorStop(1, PALETTE.charcoalDeep);
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, w, h);
 
-      // Subtle laboratory bulkhead grid
       ctx.strokeStyle = "rgba(255, 255, 255, 0.035)";
       ctx.lineWidth = 1;
       for (let gx = 80; gx < w; gx += 80) {
-        ctx.beginPath();
-        ctx.moveTo(gx, 0);
-        ctx.lineTo(gx, h);
-        ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke();
       }
       for (let gy = 80; gy < h; gy += 80) {
-        ctx.beginPath();
-        ctx.moveTo(0, gy);
-        ctx.lineTo(w, gy);
-        ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
       }
 
-      // Copper electrical conduits
       ctx.strokeStyle = PALETTE.wireCopper;
       ctx.lineWidth = 5;
       ctx.beginPath();
-      ctx.moveTo(40, 120);
-      ctx.lineTo(180, 120);
-      ctx.lineTo(220, 175);
-      ctx.moveTo(w - 40, 120);
-      ctx.lineTo(w - 180, 120);
-      ctx.lineTo(w - 220, 175);
+      ctx.moveTo(40, 120); ctx.lineTo(180, 120); ctx.lineTo(220, 175);
+      ctx.moveTo(w - 40, 120); ctx.lineTo(w - 180, 120); ctx.lineTo(w - 220, 175);
       ctx.stroke();
 
-      // Background vacuum tube bank
       drawVacuumTube(90, 150, 44, 150, 0.0);
       drawVacuumTube(155, 165, 38, 135, 1.4);
       drawVacuumTube(w - 134, 150, 44, 150, 0.7);
       drawVacuumTube(w - 193, 165, 38, 135, 2.1);
 
-      // Metallic structural floor & gantry frame
       ctx.fillStyle = PALETTE.steelDark;
       ctx.fillRect(0, h - 54, w, 54);
       ctx.strokeStyle = PALETTE.steelLight;
       ctx.lineWidth = 2;
       ctx.strokeRect(20, 20, w - 40, h - 40);
 
-      // Floating tungsten sparks
       for (let i = 0; i < gameState.ambientSparks.length; i++) {
         const s = gameState.ambientSparks[i];
         ctx.fillStyle = "rgba(255, 168, 76, " + s.alpha + ")";
-        ctx.beginPath();
-        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fill();
       }
     }
 
-    function render() {
-      const w = CONFIG.LOGICAL_WIDTH;
-      const h = CONFIG.LOGICAL_HEIGHT;
-
-      drawLabEnvironment();
-
-      const glow = 0.7 + 0.3 * Math.sin(gameState.elapsedTime * 3);
-      ctx.fillStyle = "rgba(255, 154, 46, " + glow + ")";
-      ctx.font = "bold 36px 'Segoe UI', sans-serif";
+    function drawMenu() {
+      const cx = CONFIG.LOGICAL_WIDTH / 2;
+      ctx.fillStyle = PALETTE.amber;
+      ctx.font = "bold 46px 'Segoe UI', sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(CONFIG.GAME_ID + ": " + CONFIG.GAME_TITLE, w / 2, h / 2 - 18);
+      ctx.fillText(CONFIG.GAME_ID + ": " + CONFIG.GAME_TITLE, cx, 185);
 
       ctx.fillStyle = PALETTE.textMuted;
+      ctx.font = "18px 'Segoe UI', sans-serif";
+      ctx.fillText(CONFIG.SUBTITLE, cx, 236);
+
+      const btns = gameState.uiButtons;
+      drawButton(btns.startGame, "#5c3614");
+      drawButton(btns.levelSelect, "#2c3442");
+      drawButton(btns.instructions, "#2c3442");
+    }
+
+    function drawLevelSelect() {
+      const cx = CONFIG.LOGICAL_WIDTH / 2;
+      ctx.fillStyle = PALETTE.amber;
+      ctx.font = "bold 34px 'Segoe UI', sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("SELECT LABORATORY STAGE", cx, 195);
+
+      const btns = gameState.uiButtons;
+      drawButton(btns.lvl1Btn, "#5c3614");
+      ctx.fillStyle = PALETTE.textMuted;
+      ctx.font = "14px 'Segoe UI', sans-serif";
+      ctx.fillText("Guided Starter Calibration", btns.lvl1Btn.x + 130, btns.lvl1Btn.y + 106);
+
+      drawButton(btns.lvl2Btn, "#423226");
+      ctx.fillText("Dual-Target Split Lanes", btns.lvl2Btn.x + 130, btns.lvl2Btn.y + 106);
+
+      drawButton(btns.backMenu);
+    }
+
+    function drawInstructions() {
+      const cx = CONFIG.LOGICAL_WIDTH / 2;
+      ctx.fillStyle = PALETTE.panelBg;
+      ctx.fillRect(230, 105, 820, 445);
+      ctx.strokeStyle = PALETTE.amber;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(230, 105, 820, 445);
+
+      ctx.fillStyle = PALETTE.amber;
+      ctx.font = "bold 30px 'Segoe UI', sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("LABORATORY CALIBRATION MANUAL", cx, 155);
+
+      const lines = [
+        "• Balance the tungsten-glow inclinometer plumb-bob to steady loads.",
+        "• Grade steep switchbacks carefully to prevent cargo from tipping.",
+        "• Distribute supply between the Left and Right output chutes.",
+        "• Monitor glass anode temperatures and cool before overheating.",
+        "• Controls: A/D or Left/Right (Balance), W/S (Grade), P (Pause), R (Restart)."
+      ];
+      ctx.fillStyle = PALETTE.text;
+      ctx.font = "16px 'Segoe UI', sans-serif";
+      lines.forEach(function (l, i) { ctx.fillText(l, cx, 225 + i * 48); });
+
+      drawButton(gameState.uiButtons.backMenu);
+    }
+
+    function drawHud() {
+      const w = CONFIG.LOGICAL_WIDTH;
+      ctx.fillStyle = PALETTE.panelBg;
+      ctx.fillRect(20, 12, w - 40, 46);
+      ctx.strokeStyle = PALETTE.steelLight;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(20, 12, w - 40, 46);
+
+      ctx.fillStyle = PALETTE.amber;
+      ctx.font = "bold 15px 'Segoe UI', sans-serif";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText("LEVEL " + gameState.currentLevel, 36, 35);
+
+      ctx.fillStyle = gameState.timer <= 15 ? PALETTE.danger : PALETTE.text;
+      ctx.fillText("TIMER: " + gameState.timer.toFixed(1) + "s", 145, 35);
+
+      ctx.fillStyle = PALETTE.cyan;
+      ctx.fillText("BALANCE: " + gameState.balanceAngle.toFixed(1) + "\u00B0", 290, 35);
+
+      ctx.fillStyle = PALETTE.green;
+      ctx.fillText("THROUGHPUT L/R: " + gameState.leftThroughput + " / " + gameState.rightThroughput, 465, 35);
+
+      ctx.fillStyle = gameState.anodeTemp >= 85 ? PALETTE.danger : PALETTE.amber;
+      ctx.fillText("ANODE TEMP: " + Math.round(gameState.anodeTemp) + "\u00B0C", 735, 35);
+
+      drawButton(gameState.uiButtons.pause, "#3b4252");
+      drawButton(gameState.uiButtons.restart, "#6e2c2c");
+
+      // Center stage calibration placeholder for Phase 03 HUD verification
+      ctx.fillStyle = PALETTE.textMuted;
       ctx.font = "15px 'Segoe UI', sans-serif";
-      ctx.fillText("Phase 02 — Vacuum Tube Laboratory Environment Active", w / 2, h / 2 + 24);
+      ctx.textAlign = "center";
+      ctx.fillText("HUD Active — Level " + gameState.currentLevel + " Calibration Chamber Ready", w / 2, CONFIG.LOGICAL_HEIGHT / 2);
+    }
+
+    function drawPauseModal() {
+      ctx.fillStyle = "rgba(10, 12, 16, 0.72)";
+      ctx.fillRect(0, 0, CONFIG.LOGICAL_WIDTH, CONFIG.LOGICAL_HEIGHT);
+      ctx.fillStyle = PALETTE.panelBg;
+      ctx.fillRect(420, 210, 440, 320);
+      ctx.strokeStyle = PALETTE.amber;
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(420, 210, 440, 320);
+
+      ctx.fillStyle = PALETTE.amber;
+      ctx.font = "bold 30px 'Segoe UI', sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("SIMULATION PAUSED", CONFIG.LOGICAL_WIDTH / 2, 265);
+
+      drawButton(gameState.uiButtons.resume, "#5c3614");
+      drawButton(gameState.uiButtons.pauseRestart, "#3b4252");
+      drawButton(gameState.uiButtons.pauseMenu, "#3b4252");
+    }
+
+    function render() {
+      drawLabEnvironment();
+      if (gameState.gameStatus === GAME_STATUS.MENU) drawMenu();
+      else if (gameState.gameStatus === GAME_STATUS.LEVEL_SELECT) drawLevelSelect();
+      else if (gameState.gameStatus === GAME_STATUS.INSTRUCTIONS) drawInstructions();
+      else {
+        drawHud();
+        if (gameState.gameStatus === GAME_STATUS.PAUSED) drawPauseModal();
+      }
     }
 
     let lastTimestamp = 0;
@@ -223,24 +476,22 @@
 
     return {
       CONFIG: CONFIG,
+      GAME_STATUS: GAME_STATUS,
       gameState: gameState,
+      startLevel: startLevel,
       update: update,
-      render: render
+      render: render,
+      _testClick: function (x, y) { mouse.x = x; mouse.y = y; mouse.justPressed = true; }
     };
   }
 
   function init() {
     const canvas = document.getElementById("game-canvas");
     const stageContainer = document.getElementById("stage-container");
-    if (!canvas || !stageContainer) {
-      throw new Error("Required canvas or stage container element not found.");
-    }
+    if (!canvas || !stageContainer) throw new Error("Required canvas or stage container element not found.");
     global.FilamentInclinometer = createRuntime(canvas, stageContainer);
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
-  } else {
-    init();
-  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
 })(window);
