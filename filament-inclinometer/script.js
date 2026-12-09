@@ -113,7 +113,7 @@
   }
 
   function startLevel(levelNum) {
-    gameState.phase = 12;
+    gameState.phase = 13;
     gameState.currentLevel = levelNum;
     gameState.timer = levelNum === 1 ? 90 : 75;
     gameState.balanceAngle = 0;
@@ -352,6 +352,11 @@
           if (c.x + c.width > ch.x && c.x < ch.x + ch.width && c.y + c.height > ch.y && c.y < ch.y + ch.height) {
             if (ch.id === "left") gameState.leftThroughput += 1;
             else gameState.rightThroughput += 1;
+            if (gameState.currentLevel === 2 && Math.abs(gameState.leftThroughput - gameState.rightThroughput) > 2) {
+              gameState.failureReason = "Chute supply imbalance exceeded +/-2 units!";
+              gameState.gameStatus = GAME_STATUS.LOST;
+              return;
+            }
             const respawnLane = c.lane;
             gameState.cargos.splice(i, 1);
             spawnCargo(respawnLane);
@@ -543,7 +548,12 @@
         ctx.textAlign = "center";
         ctx.fillText(ch.label, ch.x + ch.width / 2, ch.y + 24);
         ctx.fillStyle = val >= tgt ? PALETTE.green : PALETTE.amber;
-        ctx.fillText(val + " / " + tgt + " UNITS", ch.x + ch.width / 2, ch.y + 46);
+        ctx.fillText(val + " / " + tgt + " UNITS", ch.x + ch.width / 2, ch.y + 42);
+        const pct = Math.min(1, val / tgt);
+        ctx.fillStyle = "rgba(255,255,255,0.1)";
+        ctx.fillRect(ch.x + 10, ch.y + 54, ch.width - 20, 8);
+        ctx.fillStyle = val >= tgt ? PALETTE.green : PALETTE.cyan;
+        ctx.fillRect(ch.x + 10, ch.y + 54, (ch.width - 20) * pct, 8);
       });
 
       drawButton(gameState.uiButtons.routeLeft, gameState.activeChute === "left" ? "#1d5c6b" : "#2c3442");
