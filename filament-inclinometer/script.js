@@ -98,12 +98,14 @@
   }
 
   function startLevel(levelNum) {
+    gameState.phase = 6;
     gameState.currentLevel = levelNum;
     gameState.timer = levelNum === 1 ? 90 : 75;
     gameState.balanceAngle = 0;
     gameState.angularVelocity = 0;
     gameState.plumbBobOffset = 0;
     gameState.stability = 100;
+    gameState.gradeOffset = 0;
     gameState.leftThroughput = 0;
     gameState.rightThroughput = 0;
     gameState.anodeTemp = 42;
@@ -112,12 +114,12 @@
     gameState.isPaused = false;
 
     gameState.platforms = [
-      { id: "P1", x: 260, y: 245, width: 320, height: 14, slope: 6 },
-      { id: "P2", x: 520, y: 350, width: 340, height: 14, slope: -6 }
+      { id: "P1", x: 250, y: 235, width: 340, height: 14, baseSlope: 7, slope: 7 },
+      { id: "P2", x: 510, y: 340, width: 350, height: 14, baseSlope: -7, slope: -7 }
     ];
 
     gameState.cargos = [
-      { id: "C1", x: 310, y: 210, vx: 0, vy: 0, width: 28, height: 28, weight: 1.0, tilt: 0, tipped: false, grounded: false, delivered: false }
+      { id: "C1", x: 300, y: 175, vx: 0, vy: 0, width: 28, height: 28, weight: 1.0, tilt: 0, tipped: false, grounded: false, delivered: false }
     ];
 
     gameState.gameStatus = GAME_STATUS.PLAYING;
@@ -210,6 +212,19 @@
       } else {
         const excess = (absAngle - inc.safeAngle) / (inc.maxAngle - inc.safeAngle);
         gameState.stability = Math.max(0, gameState.stability - (18 + excess * 35) * dt);
+      }
+    }
+
+    function updateSwitchbackGrading(dt) {
+      let gradeDir = 0;
+      if (keysDown.has("KeyW") || keysDown.has("ArrowUp")) gradeDir -= 1;
+      if (keysDown.has("KeyS") || keysDown.has("ArrowDown")) gradeDir += 1;
+      if (gradeDir !== 0) {
+        gameState.gradeOffset = Math.max(-10, Math.min(10, (gameState.gradeOffset || 0) + gradeDir * 14 * dt));
+      }
+      for (let i = 0; i < gameState.platforms.length; i++) {
+        const p = gameState.platforms[i];
+        p.slope = Math.max(-18, Math.min(18, p.baseSlope + (gameState.gradeOffset || 0)));
       }
     }
 
@@ -309,6 +324,7 @@
           } else {
             gameState.timer = Math.max(0, gameState.timer - dt);
             updateBalancing(dt);
+            updateSwitchbackGrading(dt);
             updateCargoPhysics(dt);
           }
           break;
@@ -387,12 +403,18 @@
         ctx.save();
         ctx.translate(p.x + p.width / 2, p.y);
         ctx.rotate((p.slope * Math.PI) / 180);
+        const safeGrade = Math.abs(p.slope) <= 12;
         ctx.fillStyle = PALETTE.steelLight;
         ctx.fillRect(-p.width / 2, 0, p.width, p.height);
-        ctx.strokeStyle = PALETTE.amber;
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = safeGrade ? PALETTE.green : PALETTE.danger;
+        ctx.lineWidth = 2;
         ctx.strokeRect(-p.width / 2, 0, p.width, p.height);
         ctx.restore();
+
+        ctx.fillStyle = safeGrade ? PALETTE.green : PALETTE.danger;
+        ctx.font = "bold 11px 'Segoe UI', sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(p.id + " GRADE: " + p.slope.toFixed(1) + "\u00B0", p.x + p.width / 2, p.y - 12);
       });
 
       gameState.cargos.forEach(function (c) {
