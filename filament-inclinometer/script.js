@@ -142,7 +142,7 @@
   }
 
   function startLevel(levelNum) {
-    gameState.phase = 15;
+    gameState.phase = 19;
     gameState.currentLevel = levelNum;
     gameState.score = 0;
     gameState.timer = levelNum === 1 ? 90 : 65;
@@ -576,19 +576,34 @@
 
     function drawLabEnvironment() {
       const w = CONFIG.LOGICAL_WIDTH, h = CONFIG.LOGICAL_HEIGHT;
-      const bg = ctx.createRadialGradient(w * 0.5, h * 0.45, 90, w * 0.5, h * 0.5, w * 0.75);
-      bg.addColorStop(0, PALETTE.charcoalMid); bg.addColorStop(1, PALETTE.charcoalDeep);
-      ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.035)"; ctx.lineWidth = 1;
-      for (let gx = 80; gx < w; gx += 80) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke(); }
-      for (let gy = 80; gy < h; gy += 80) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke(); }
-      ctx.strokeStyle = PALETTE.wireCopper; ctx.lineWidth = 5;
-      ctx.beginPath(); ctx.moveTo(40, 120); ctx.lineTo(180, 120); ctx.lineTo(220, 175);
-      ctx.moveTo(w - 40, 120); ctx.lineTo(w - 180, 120); ctx.lineTo(w - 220, 175); ctx.stroke();
+      if (!drawLabEnvironment.cache && typeof document.createElement === "function") {
+        const off = document.createElement("canvas");
+        off.width = w; off.height = h;
+        const octx = off.getContext("2d");
+        if (octx) {
+          const bg = octx.createRadialGradient(w * 0.5, h * 0.45, 90, w * 0.5, h * 0.5, w * 0.75);
+          bg.addColorStop(0, PALETTE.charcoalMid); bg.addColorStop(1, PALETTE.charcoalDeep);
+          octx.fillStyle = bg; octx.fillRect(0, 0, w, h);
+          octx.strokeStyle = "rgba(255, 255, 255, 0.035)"; octx.lineWidth = 1;
+          for (let gx = 80; gx < w; gx += 80) { octx.beginPath(); octx.moveTo(gx, 0); octx.lineTo(gx, h); octx.stroke(); }
+          for (let gy = 80; gy < h; gy += 80) { octx.beginPath(); octx.moveTo(0, gy); octx.lineTo(w, gy); octx.stroke(); }
+          octx.strokeStyle = PALETTE.wireCopper; octx.lineWidth = 5;
+          octx.beginPath(); octx.moveTo(40, 120); octx.lineTo(180, 120); octx.lineTo(220, 175);
+          octx.moveTo(w - 40, 120); octx.lineTo(w - 180, 120); octx.lineTo(w - 220, 175); octx.stroke();
+          octx.fillStyle = PALETTE.steelDark; octx.fillRect(0, h - 54, w, 54);
+          octx.strokeStyle = PALETTE.steelLight; octx.lineWidth = 2; octx.strokeRect(20, 20, w - 40, h - 40);
+          drawLabEnvironment.cache = off;
+        }
+      }
+      if (drawLabEnvironment.cache) {
+        ctx.drawImage(drawLabEnvironment.cache, 0, 0, w, h);
+      } else {
+        const bg = ctx.createRadialGradient(w * 0.5, h * 0.45, 90, w * 0.5, h * 0.5, w * 0.75);
+        bg.addColorStop(0, PALETTE.charcoalMid); bg.addColorStop(1, PALETTE.charcoalDeep);
+        ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
+      }
       drawVacuumTube(90, 150, 44, 150, 0.0); drawVacuumTube(155, 165, 38, 135, 1.4);
       drawVacuumTube(w - 134, 150, 44, 150, 0.7); drawVacuumTube(w - 193, 165, 38, 135, 2.1);
-      ctx.fillStyle = PALETTE.steelDark; ctx.fillRect(0, h - 54, w, 54);
-      ctx.strokeStyle = PALETTE.steelLight; ctx.lineWidth = 2; ctx.strokeRect(20, 20, w - 40, h - 40);
       for (let i = 0; i < gameState.ambientSparks.length; i++) {
         const s = gameState.ambientSparks[i];
         ctx.fillStyle = "rgba(255, 168, 76, " + s.alpha + ")";
