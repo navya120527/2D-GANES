@@ -1,0 +1,54 @@
+/* ==========================================================================
+   Tidepool-Eddy Hypsometer — Single-Screen Coastal Emergency Viewport
+   ========================================================================== */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: #051424;
+  background-image: radial-gradient(circle at 50% 35%, #0c2c44 0%, #030b14 100%);
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  color: #e6f4f1;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.viewport-shell {
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+}
+
+.stage-container {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow:
+    0 20px 60px rgba(0, 0, 0, 0.8),
+    0 0 0 2px #1e5f74,
+    0 0 24px rgba(45, 212, 191, 0.16);
+  border-radius: 6px;
+  overflow: hidden;
+  background-color: #071e30;
+}
+
+#game-canvas {
+  display: block;
+  width: 1280px;
+  height: 720px;
+  cursor: pointer;
+}
