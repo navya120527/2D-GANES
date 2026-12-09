@@ -42,7 +42,7 @@
   });
 
   const gameState = {
-    phase: 5,
+    phase: 7,
     currentLevel: 1,
     gameStatus: GAME_STATUS.MENU,
     isPaused: false,
@@ -51,8 +51,12 @@
     angularVelocity: 0,
     plumbBobOffset: 0,
     stability: 100,
+    gradeOffset: 0,
+    activeChute: "left",
     leftThroughput: 0,
     rightThroughput: 0,
+    leftTarget: 2,
+    rightTarget: 2,
     anodeTemp: 42,
     elapsedTime: 0,
     frameCount: 0,
@@ -62,6 +66,7 @@
     ambientSparks: [],
     platforms: [],
     cargos: [],
+    chutes: [],
     inclinometer: { cx: 640, cy: 560, beamHalfLen: 185, maxAngle: 28, safeAngle: 12 },
     uiButtons: {
       startGame: { id: "btn-start", x: 490, y: 330, width: 300, height: 52, label: "START GAME" },
@@ -72,6 +77,8 @@
       lvl2Btn: { id: "btn-lvl2", x: 670, y: 280, width: 260, height: 145, label: "LEVEL 2" },
       pause: { id: "btn-pause", x: 1054, y: 18, width: 92, height: 34, label: "PAUSE" },
       restart: { id: "btn-restart", x: 1156, y: 18, width: 96, height: 34, label: "RESTART" },
+      routeLeft: { id: "btn-route-l", x: 210, y: 565, width: 145, height: 36, label: "[Q] ROUTE LEFT" },
+      routeRight: { id: "btn-route-r", x: 925, y: 565, width: 145, height: 36, label: "[E] ROUTE RIGHT" },
       resume: { id: "btn-resume", x: 515, y: 330, width: 250, height: 48, label: "RESUME" },
       pauseRestart: { id: "btn-p-restart", x: 515, y: 392, width: 250, height: 48, label: "RESTART" },
       pauseMenu: { id: "btn-p-menu", x: 515, y: 454, width: 250, height: 48, label: "MAIN MENU" }
@@ -98,7 +105,7 @@
   }
 
   function startLevel(levelNum) {
-    gameState.phase = 6;
+    gameState.phase = 7;
     gameState.currentLevel = levelNum;
     gameState.timer = levelNum === 1 ? 90 : 75;
     gameState.balanceAngle = 0;
@@ -106,8 +113,11 @@
     gameState.plumbBobOffset = 0;
     gameState.stability = 100;
     gameState.gradeOffset = 0;
+    gameState.activeChute = "left";
     gameState.leftThroughput = 0;
     gameState.rightThroughput = 0;
+    gameState.leftTarget = levelNum === 1 ? 2 : 3;
+    gameState.rightTarget = levelNum === 1 ? 2 : 3;
     gameState.anodeTemp = 42;
     gameState.failureReason = "";
     gameState.collisionFlash = 0;
@@ -118,8 +128,13 @@
       { id: "P2", x: 510, y: 340, width: 350, height: 14, baseSlope: -7, slope: -7 }
     ];
 
+    gameState.chutes = [
+      { id: "left", label: "LEFT CHUTE", x: 215, y: 420, width: 130, height: 70 },
+      { id: "right", label: "RIGHT CHUTE", x: 935, y: 420, width: 130, height: 70 }
+    ];
+
     gameState.cargos = [
-      { id: "C1", x: 300, y: 175, vx: 0, vy: 0, width: 28, height: 28, weight: 1.0, tilt: 0, tipped: false, grounded: false, delivered: false }
+      { id: "C1", x: 300, y: 175, vx: 0, vy: 0, width: 28, height: 28, weight: 1.0, tilt: 0, tipped: false, grounded: false }
     ];
 
     gameState.gameStatus = GAME_STATUS.PLAYING;
@@ -228,22 +243,30 @@
       }
     }
 
+    function spawnCargo() {
+      const startX = gameState.activeChute === "left" ? 300 : 770;
+      gameState.cargos.push({
+        id: "C" + (gameState.leftThroughput + gameState.rightThroughput + 1),
+        x: startX, y: 175, vx: 0, vy: 0, width: 28, height: 28, weight: 1.0, tilt: 0, tipped: false, grounded: false
+      });
+    }
+
     function updateCargoPhysics(dt) {
       const gravity = 380;
       if (gameState.collisionFlash > 0) gameState.collisionFlash = Math.max(0, gameState.collisionFlash - dt * 2);
 
-      for (let i = 0; i < gameState.cargos.length; i++) {
+      for (let i = gameState.cargos.length - 1; i >= 0; i--) {
         const c = gameState.cargos[i];
+        const prevBottom = c.y + c.height;
         c.vy += gravity * c.weight * dt;
         c.grounded = false;
 
-        // Platform collision
         for (let pIdx = 0; pIdx < gameState.platforms.length; pIdx++) {
           const p = gameState.platforms[pIdx];
           if (c.x + c.width > p.x && c.x < p.x + p.width) {
             const relX = (c.x + c.width / 2 - (p.x + p.width / 2)) / (p.width / 2);
             const surfaceY = p.y + relX * Math.tan((p.slope * Math.PI) / 180) * (p.width / 2);
-            if (c.y + c.height >= surfaceY && c.y + c.height <= surfaceY + 28 && c.vy >= 0) {
+            if (prevBottom <= surfaceY + 18 && c.y + c.height + c.vy * dt >= surfaceY && c.vy >= 0) {
               c.y = surfaceY - c.height;
               c.vy = 0;
               c.grounded = true;
@@ -257,9 +280,23 @@
         }
 
         c.x += c.vx * dt;
-        c.y += c.vy * dt;
+        if (!c.grounded) c.y += c.vy * dt;
 
-        // Tipping detection
+        // Check chute delivery
+        let delivered = false;
+        for (let chIdx = 0; chIdx < gameState.chutes.length; chIdx++) {
+          const ch = gameState.chutes[chIdx];
+          if (c.x + c.width > ch.x && c.x < ch.x + ch.width && c.y + c.height > ch.y && c.y < ch.y + ch.height) {
+            if (ch.id === "left") gameState.leftThroughput += 1;
+            else gameState.rightThroughput += 1;
+            gameState.cargos.splice(i, 1);
+            spawnCargo();
+            delivered = true;
+            break;
+          }
+        }
+        if (delivered) continue;
+
         if (Math.abs(c.tilt) > 22) {
           c.tipped = true;
           gameState.collisionFlash = 1;
@@ -268,7 +305,6 @@
           return;
         }
 
-        // Falling off platforms
         if (c.y > CONFIG.LOGICAL_HEIGHT - 54) {
           gameState.collisionFlash = 1;
           gameState.failureReason = "Cargo load fell off the switchback!";
@@ -316,12 +352,14 @@
           break;
         }
         case GAME_STATUS.PLAYING: {
-          const hit = checkButtons([btns.pause, btns.restart]);
+          const hit = checkButtons([btns.pause, btns.restart, btns.routeLeft, btns.routeRight]);
           if (hit === btns.pause || keysJustPressed.has("KeyP") || keysJustPressed.has("Escape")) {
             gameState.isPaused = true; gameState.gameStatus = GAME_STATUS.PAUSED;
           } else if (hit === btns.restart || keysJustPressed.has("KeyR")) {
             startLevel(gameState.currentLevel);
           } else {
+            if (hit === btns.routeLeft || keysJustPressed.has("KeyQ")) gameState.activeChute = "left";
+            if (hit === btns.routeRight || keysJustPressed.has("KeyE")) gameState.activeChute = "right";
             gameState.timer = Math.max(0, gameState.timer - dt);
             updateBalancing(dt);
             updateSwitchbackGrading(dt);
@@ -396,6 +434,29 @@
         ctx.fillStyle = "rgba(255, 168, 76, " + s.alpha + ")";
         ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fill();
       }
+    }
+
+    function drawChutes() {
+      gameState.chutes.forEach(function (ch) {
+        const isTarget = gameState.activeChute === ch.id;
+        const val = ch.id === "left" ? gameState.leftThroughput : gameState.rightThroughput;
+        const tgt = ch.id === "left" ? gameState.leftTarget : gameState.rightTarget;
+        ctx.fillStyle = isTarget ? "rgba(77, 208, 225, 0.16)" : "rgba(36, 41, 51, 0.75)";
+        ctx.fillRect(ch.x, ch.y, ch.width, ch.height);
+        ctx.strokeStyle = val >= tgt ? PALETTE.green : isTarget ? PALETTE.cyan : PALETTE.steelLight;
+        ctx.lineWidth = isTarget ? 2.5 : 1.5;
+        ctx.strokeRect(ch.x, ch.y, ch.width, ch.height);
+
+        ctx.fillStyle = PALETTE.text;
+        ctx.font = "bold 12px 'Segoe UI', sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(ch.label, ch.x + ch.width / 2, ch.y + 24);
+        ctx.fillStyle = val >= tgt ? PALETTE.green : PALETTE.amber;
+        ctx.fillText(val + " / " + tgt + " UNITS", ch.x + ch.width / 2, ch.y + 46);
+      });
+
+      drawButton(gameState.uiButtons.routeLeft, gameState.activeChute === "left" ? "#1d5c6b" : "#2c3442");
+      drawButton(gameState.uiButtons.routeRight, gameState.activeChute === "right" ? "#1d5c6b" : "#2c3442");
     }
 
     function drawPlatformsAndCargos() {
@@ -543,6 +604,7 @@
       else if (gameState.gameStatus === GAME_STATUS.LEVEL_SELECT) drawLevelSelect();
       else if (gameState.gameStatus === GAME_STATUS.INSTRUCTIONS) drawInstructions();
       else {
+        drawChutes();
         drawPlatformsAndCargos();
         drawInclinometer();
         drawHud();
