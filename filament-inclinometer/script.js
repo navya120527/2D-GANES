@@ -41,12 +41,15 @@
   });
 
   const gameState = {
-    phase: 3,
+    phase: 4,
     currentLevel: 1,
     gameStatus: GAME_STATUS.MENU,
     isPaused: false,
     timer: 90,
     balanceAngle: 0,
+    angularVelocity: 0,
+    plumbBobOffset: 0, // -1.0 (left) .. +1.0 (right) along the beam
+    stability: 100,
     leftThroughput: 0,
     rightThroughput: 0,
     anodeTemp: 42,
@@ -54,6 +57,13 @@
     frameCount: 0,
     hoveredId: null,
     ambientSparks: [],
+    inclinometer: {
+      cx: 640,
+      cy: 560,
+      beamHalfLen: 185,
+      maxAngle: 28, // degrees
+      safeAngle: 12
+    },
     uiButtons: {
       startGame: { id: "btn-start", x: 490, y: 330, width: 300, height: 52, label: "START GAME" },
       levelSelect: { id: "btn-levels", x: 490, y: 396, width: 300, height: 48, label: "LEVEL SELECTION" },
@@ -92,6 +102,9 @@
     gameState.currentLevel = levelNum;
     gameState.timer = levelNum === 1 ? 90 : 75;
     gameState.balanceAngle = 0;
+    gameState.angularVelocity = 0;
+    gameState.plumbBobOffset = 0;
+    gameState.stability = 100;
     gameState.leftThroughput = 0;
     gameState.rightThroughput = 0;
     gameState.anodeTemp = 42;
@@ -105,7 +118,8 @@
 
     initAmbientSparks();
 
-    const mouse = { x: CONFIG.LOGICAL_WIDTH / 2, y: CONFIG.LOGICAL_HEIGHT / 2, justPressed: false };
+    const mouse = { x: CONFIG.LOGICAL_WIDTH / 2, y: CONFIG.LOGICAL_HEIGHT / 2, isDown: false, justPressed: false };
+    const keysDown = new Set();
     const keysJustPressed = new Set();
 
     function toLogical(clientX, clientY) {
@@ -128,12 +142,30 @@
       const p = toLogical(e.clientX, e.clientY);
       mouse.x = p.x;
       mouse.y = p.y;
+      mouse.isDown = true;
       mouse.justPressed = true;
     });
 
+    global.addEventListener("mouseup", function (e) {
+      if (e.button === 0) mouse.isDown = false;
+    });
+
     global.addEventListener("keydown", function (e) {
-      if (e.code === "Space" || e.code === "Enter") e.preventDefault();
-      keysJustPressed.add(e.code);
+      if (e.code === "Space" || e.code === "Enter" || e.code === "ArrowLeft" || e.code === "ArrowRight") {
+        e.preventDefault();
+      }
+      if (!keysDown.has(e.code)) keysJustPressed.add(e.code);
+      keysDown.add(e.code);
+    });
+
+    global.addEventListener("keyup", function (e) {
+      keysDown.delete(e.code);
+    });
+
+    global.addEventListener("blur", function () {
+      keysDown.clear();
+      keysJustPressed.clear();
+      mouse.isDown = false;
     });
 
     function handleResize() {
@@ -220,6 +252,7 @@
             startLevel(gameState.currentLevel);
           } else {
             gameState.timer = Math.max(0, gameState.timer - dt);
+            updateBalancing(dt);
           }
           break;
         }
@@ -240,6 +273,42 @@
 
       mouse.justPressed = false;
       keysJustPressed.clear();
+    }
+
+    function updateBalancing(dt) {
+      const inc = gameState.inclinometer;
+
+      // Keyboard plumb-bob movement (A/D or ArrowLeft/ArrowRight)
+      let moveDir = 0;
+      if (keysDown.has("KeyA") || keysDown.has("ArrowLeft")) moveDir -= 1;
+      if (keysDown.has("KeyD") || keysDown.has("ArrowRight")) moveDir += 1;
+
+      if (moveDir !== 0) {
+        gameState.plumbBobOffset += moveDir * 1.35 * dt;
+      } else if (mouse.isDown && mouse.y >= inc.cy - 90 && mouse.y <= inc.cy + 90) {
+        // Direct mouse positioning along the balance beam
+        const targetOffset = (mouse.x - inc.cx) / inc.beamHalfLen;
+        gameState.plumbBobOffset += (targetOffset - gameState.plumbBobOffset) * Math.min(1, dt * 10);
+      }
+
+      gameState.plumbBobOffset = Math.max(-1, Math.min(1, gameState.plumbBobOffset));
+
+      // Balance beam physics: plumb-bob torque + slight ambient lab vibration + damping
+      const ambientDisturbance = Math.sin(gameState.elapsedTime * 1.4) * 3.5;
+      const torque = gameState.plumbBobOffset * 48 + ambientDisturbance - gameState.balanceAngle * 1.35;
+      gameState.angularVelocity += torque * dt;
+      gameState.angularVelocity *= Math.pow(0.22, dt);
+      gameState.balanceAngle += gameState.angularVelocity * dt;
+      gameState.balanceAngle = Math.max(-inc.maxAngle, Math.min(inc.maxAngle, gameState.balanceAngle));
+
+      // Stability calculation (100% when centered inside safeAngle, drops outside)
+      const absAngle = Math.abs(gameState.balanceAngle);
+      if (absAngle <= inc.safeAngle) {
+        gameState.stability = Math.min(100, gameState.stability + 20 * dt);
+      } else {
+        const excess = (absAngle - inc.safeAngle) / (inc.maxAngle - inc.safeAngle);
+        gameState.stability = Math.max(0, gameState.stability - (18 + excess * 35) * dt);
+      }
     }
 
     function drawButton(btn, accent) {
@@ -420,12 +489,103 @@
 
       drawButton(gameState.uiButtons.pause, "#3b4252");
       drawButton(gameState.uiButtons.restart, "#6e2c2c");
+    }
 
-      // Center stage calibration placeholder for Phase 03 HUD verification
+    function drawInclinometer() {
+      const inc = gameState.inclinometer;
+      const rad = (gameState.balanceAngle * Math.PI) / 180;
+      const absAngle = Math.abs(gameState.balanceAngle);
+      const isSafe = absAngle <= inc.safeAngle;
+
+      // Pedestal base
+      ctx.fillStyle = PALETTE.steelDark;
+      ctx.fillRect(inc.cx - 46, inc.cy + 14, 92, 56);
+      ctx.strokeStyle = PALETTE.steelLight;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(inc.cx - 46, inc.cy + 14, 92, 56);
+
+      // Tungsten-glow calibration arc
+      ctx.save();
+      ctx.strokeStyle = "rgba(255, 154, 46, 0.25)";
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(inc.cx, inc.cy, 88, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+
+      // Safe band arc
+      ctx.strokeStyle = isSafe ? "rgba(74, 222, 128, 0.55)" : "rgba(248, 113, 113, 0.65)";
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(inc.cx, inc.cy, 88, Math.PI * 1.4, Math.PI * 1.6);
+      ctx.stroke();
+      ctx.restore();
+
+      // Rotating balance beam
+      ctx.save();
+      ctx.translate(inc.cx, inc.cy);
+      ctx.rotate(rad);
+
+      ctx.shadowColor = isSafe ? PALETTE.amber : PALETTE.danger;
+      ctx.shadowBlur = 12;
+      ctx.fillStyle = PALETTE.steelLight;
+      ctx.fillRect(-inc.beamHalfLen, -7, inc.beamHalfLen * 2, 14);
+      ctx.strokeStyle = isSafe ? PALETTE.amber : PALETTE.danger;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-inc.beamHalfLen, -7, inc.beamHalfLen * 2, 14);
+
+      // Movable plumb-bob assembly on the beam
+      const bobX = gameState.plumbBobOffset * (inc.beamHalfLen - 18);
+      ctx.fillStyle = PALETTE.amber;
+      ctx.beginPath();
+      ctx.arc(bobX, 0, 13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Hanging plumb-line & weight
+      ctx.strokeStyle = PALETTE.glassRim;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(bobX, 13);
+      ctx.lineTo(bobX, 46);
+      ctx.stroke();
+
+      ctx.fillStyle = PALETTE.tungsten;
+      ctx.beginPath();
+      ctx.moveTo(bobX - 8, 46);
+      ctx.lineTo(bobX + 8, 46);
+      ctx.lineTo(bobX, 62);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // Central pivot hub
+      ctx.fillStyle = PALETTE.amber;
+      ctx.beginPath();
+      ctx.arc(inc.cx, inc.cy, 10, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Stability bar & controls hint
+      const barW = 240;
+      const barX = inc.cx - barW / 2;
+      const barY = inc.cy + 80;
+      ctx.fillStyle = "rgba(255, 255, 255, 0.1)";
+      ctx.fillRect(barX, barY, barW, 12);
+      ctx.fillStyle = isSafe ? PALETTE.green : PALETTE.danger;
+      ctx.fillRect(barX, barY, barW * (gameState.stability / 100), 12);
+      ctx.strokeStyle = PALETTE.steelLight;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(barX, barY, barW, 12);
+
       ctx.fillStyle = PALETTE.textMuted;
-      ctx.font = "15px 'Segoe UI', sans-serif";
+      ctx.font = "bold 12px 'Segoe UI', sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText("HUD Active — Level " + gameState.currentLevel + " Calibration Chamber Ready", w / 2, CONFIG.LOGICAL_HEIGHT / 2);
+      ctx.fillText(
+        "STABILITY: " + Math.round(gameState.stability) + "%  |  [A/D] or Drag Beam to Balance Plumb-Bob",
+        inc.cx,
+        barY + 26
+      );
     }
 
     function drawPauseModal() {
@@ -453,6 +613,7 @@
       else if (gameState.gameStatus === GAME_STATUS.LEVEL_SELECT) drawLevelSelect();
       else if (gameState.gameStatus === GAME_STATUS.INSTRUCTIONS) drawInstructions();
       else {
+        drawInclinometer();
         drawHud();
         if (gameState.gameStatus === GAME_STATUS.PAUSED) drawPauseModal();
       }
