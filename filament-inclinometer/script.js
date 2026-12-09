@@ -113,7 +113,7 @@
   }
 
   function startLevel(levelNum) {
-    gameState.phase = 10;
+    gameState.phase = 11;
     gameState.currentLevel = levelNum;
     gameState.timer = levelNum === 1 ? 90 : 75;
     gameState.balanceAngle = 0;
@@ -121,6 +121,7 @@
     gameState.plumbBobOffset = 0;
     gameState.stability = 100;
     gameState.gradeOffset = 0;
+    gameState.activeLane = 0;
     gameState.activeChute = "left";
     gameState.leftThroughput = 0;
     gameState.rightThroughput = 0;
@@ -139,20 +140,32 @@
           "Guide: Toggle [Q] Left / [E] Right chute routing to meet 2/2 targets.",
           "Guide: Hold [F] or click COOL ANODE if Anode Temp approaches 85\u00B0C."
         ]
-      : ["Level 2: Dual-Target Split Lanes — balance both chutes before time runs out!"];
+      : ["Level 2: Dual-Target Split Lanes \u2014 manage both lanes and cool anodes!"];
 
-    gameState.platforms = [
-      { id: "P1", x: 250, y: 235, width: 340, height: 14, baseSlope: 7, slope: 7 },
-      { id: "P2", x: 510, y: 340, width: 350, height: 14, baseSlope: -7, slope: -7 }
-    ];
+    if (levelNum === 1) {
+      gameState.platforms = [
+        { id: "P1", lane: 0, x: 250, y: 235, width: 340, height: 14, baseSlope: 7, slope: 7 },
+        { id: "P2", lane: 0, x: 510, y: 340, width: 350, height: 14, baseSlope: -7, slope: -7 }
+      ];
+      gameState.cargos = [
+        { id: "C1", lane: 0, x: 300, y: 175, vx: 0, vy: 0, width: 28, height: 28, weight: 1.0, tilt: 0, tipped: false, grounded: false }
+      ];
+    } else {
+      gameState.platforms = [
+        { id: "L1", lane: 0, x: 185, y: 215, width: 280, height: 14, baseSlope: 9, slope: 9 },
+        { id: "L2", lane: 0, x: 235, y: 325, width: 260, height: 14, baseSlope: -9, slope: -9 },
+        { id: "R1", lane: 1, x: 815, y: 215, width: 280, height: 14, baseSlope: -9, slope: -9 },
+        { id: "R2", lane: 1, x: 785, y: 325, width: 260, height: 14, baseSlope: 9, slope: 9 }
+      ];
+      gameState.cargos = [
+        { id: "C-L", lane: 0, x: 245, y: 155, vx: 0, vy: 0, width: 28, height: 28, weight: 1.05, tilt: 0, tipped: false, grounded: false },
+        { id: "C-R", lane: 1, x: 965, y: 155, vx: 0, vy: 0, width: 28, height: 28, weight: 1.15, tilt: 0, tipped: false, grounded: false }
+      ];
+    }
 
     gameState.chutes = [
       { id: "left", label: "LEFT CHUTE", x: 215, y: 420, width: 130, height: 70 },
       { id: "right", label: "RIGHT CHUTE", x: 935, y: 420, width: 130, height: 70 }
-    ];
-
-    gameState.cargos = [
-      { id: "C1", x: 300, y: 175, vx: 0, vy: 0, width: 28, height: 28, weight: 1.0, tilt: 0, tipped: false, grounded: false }
     ];
 
     gameState.gameStatus = GAME_STATUS.PLAYING;
