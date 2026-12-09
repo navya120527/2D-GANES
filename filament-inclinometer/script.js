@@ -47,6 +47,7 @@
     currentLevel: 1,
     gameStatus: GAME_STATUS.MENU,
     isPaused: false,
+    muted: false,
     timer: 90,
     balanceAngle: 0,
     angularVelocity: 0,
@@ -70,6 +71,7 @@
     tutorialIndex: 0,
     tutorialTimer: 0,
     ambientSparks: [],
+    burstParticles: [],
     platforms: [],
     cargos: [],
     chutes: [],
@@ -81,6 +83,7 @@
       backMenu: { id: "btn-back", x: 515, y: 585, width: 250, height: 48, label: "MAIN MENU" },
       lvl1Btn: { id: "btn-lvl1", x: 350, y: 280, width: 260, height: 145, label: "LEVEL 1" },
       lvl2Btn: { id: "btn-lvl2", x: 670, y: 280, width: 260, height: 145, label: "LEVEL 2" },
+      mute: { id: "btn-mute", x: 964, y: 18, width: 82, height: 34, label: "SOUND" },
       pause: { id: "btn-pause", x: 1054, y: 18, width: 92, height: 34, label: "PAUSE" },
       restart: { id: "btn-restart", x: 1156, y: 18, width: 96, height: 34, label: "RESTART" },
       routeLeft: { id: "btn-route-l", x: 210, y: 565, width: 145, height: 36, label: "[Q] ROUTE LEFT" },
@@ -107,6 +110,31 @@
     }
     gameState.ambientSparks = sparks;
   }
+
+  const AudioFX = (function () {
+    let ctx = null;
+    function tone(f1, f2, dur, type, vol) {
+      if (gameState.muted) return;
+      const AC = global.AudioContext || global.webkitAudioContext;
+      if (!AC) return;
+      if (!ctx) ctx = new AC();
+      if (ctx.state === "suspended") ctx.resume().catch(function () {});
+      const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = type || "triangle"; o.frequency.setValueAtTime(f1, t);
+      if (f2) o.frequency.exponentialRampToValueAtTime(Math.max(20, f2), t + dur);
+      g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol || 0.14, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g); g.connect(ctx.destination); o.start(t); o.stop(t + dur + 0.02);
+    }
+    return {
+      click: function () { tone(520, 680, 0.06, "sine", 0.1); },
+      deliver: function () { tone(440, 880, 0.16, "triangle", 0.16); },
+      cool: function () { tone(720, 360, 0.12, "sine", 0.09); },
+      warn: function () { tone(240, 180, 0.2, "sawtooth", 0.12); },
+      win: function () { tone(523, 784, 0.28, "triangle", 0.18); },
+      lose: function () { tone(180, 65, 0.35, "sawtooth", 0.2); }
+    };
+  })();
 
   function pointInRect(px, py, rect) {
     return px >= rect.x && px <= rect.x + rect.width && py >= rect.y && py <= rect.y + rect.height;
@@ -357,6 +385,14 @@
           if (c.x + c.width > ch.x && c.x < ch.x + ch.width && c.y + c.height > ch.y && c.y < ch.y + ch.height) {
             if (ch.id === "left") gameState.leftThroughput += 1;
             else gameState.rightThroughput += 1;
+            AudioFX.deliver();
+            for (let b = 0; b < 10; b++) {
+              gameState.burstParticles.push({
+                x: ch.x + ch.width / 2, y: ch.y + 20,
+                vx: (Math.random() - 0.5) * 140, vy: -40 - Math.random() * 90,
+                life: 0.6
+              });
+            }
             if (gameState.currentLevel === 2 && Math.abs(gameState.leftThroughput - gameState.rightThroughput) > 2) {
               gameState.failureReason = "Chute supply imbalance exceeded +/-2 units!";
               gameState.gameStatus = GAME_STATUS.LOST;
@@ -426,15 +462,22 @@
           break;
         }
         case GAME_STATUS.PLAYING: {
-          const hit = checkButtons([btns.pause, btns.restart, btns.routeLeft, btns.routeRight, btns.coolAnodes]);
-          if (hit === btns.pause || keysJustPressed.has("KeyP") || keysJustPressed.has("Escape")) {
+          const hit = checkButtons([btns.mute, btns.pause, btns.restart, btns.routeLeft, btns.routeRight, btns.coolAnodes]);
+          if (hit === btns.mute || keysJustPressed.has("KeyM")) {
+            gameState.muted = !gameState.muted;
+          } else if (hit === btns.pause || keysJustPressed.has("KeyP") || keysJustPressed.has("Escape")) {
             gameState.isPaused = true; gameState.gameStatus = GAME_STATUS.PAUSED;
           } else if (hit === btns.restart || keysJustPressed.has("KeyR")) {
             startLevel(gameState.currentLevel);
           } else {
-            if (hit === btns.routeLeft || keysJustPressed.has("KeyQ")) gameState.activeChute = "left";
-            if (hit === btns.routeRight || keysJustPressed.has("KeyE")) gameState.activeChute = "right";
-            if (hit === btns.coolAnodes || keysDown.has("KeyF")) gameState.anodeCoolingActive = true;
+            if (hit === btns.routeLeft || keysJustPressed.has("KeyQ")) { gameState.activeChute = "left"; AudioFX.click(); }
+            if (hit === btns.routeRight || keysJustPressed.has("KeyE")) { gameState.activeChute = "right"; AudioFX.click(); }
+            if (hit === btns.coolAnodes || keysDown.has("KeyF")) { gameState.anodeCoolingActive = true; if (hit === btns.coolAnodes) AudioFX.cool(); }
+            for (let bp = gameState.burstParticles.length - 1; bp >= 0; bp--) {
+              const p = gameState.burstParticles[bp];
+              p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
+              if (p.life <= 0) gameState.burstParticles.splice(bp, 1);
+            }
             gameState.timer = Math.max(0, gameState.timer - dt);
             updateBalancing(dt);
             updateSwitchbackGrading(dt);
@@ -679,8 +722,15 @@
       ctx.fillText("THROUGHPUT L/R: " + gameState.leftThroughput + " / " + gameState.rightThroughput, 465, 35);
       ctx.fillStyle = gameState.anodeTemp >= 85 ? PALETTE.danger : PALETTE.amber;
       ctx.fillText("ANODE TEMP: " + Math.round(gameState.anodeTemp) + "\u00B0C", 735, 35);
+      gameState.uiButtons.mute.label = gameState.muted ? "MUTED" : "SOUND";
+      drawButton(gameState.uiButtons.mute, gameState.muted ? "#4a3333" : "#244d5c");
       drawButton(gameState.uiButtons.pause, "#3b4252");
       drawButton(gameState.uiButtons.restart, "#6e2c2c");
+      for (let bp = 0; bp < gameState.burstParticles.length; bp++) {
+        const p = gameState.burstParticles[bp];
+        ctx.fillStyle = "rgba(74, 222, 128, " + Math.max(0, p.life * 1.5) + ")";
+        ctx.beginPath(); ctx.arc(p.x, p.y, 3.5, 0, Math.PI * 2); ctx.fill();
+      }
 
       if (gameState.collisionFlash > 0) {
         ctx.fillStyle = "rgba(248, 113, 113, " + gameState.collisionFlash * 0.25 + ")";
