@@ -1,5 +1,5 @@
 /**
- * G1258: Filament Inclinometer — Automated Verification Suite (Phase 10+)
+ * G1258: Filament Inclinometer — Full Game Verification Suite (Phase 18)
  */
 "use strict";
 
@@ -33,46 +33,68 @@ require("./script.js");
 const rt = global.FilamentInclinometer;
 const assert = function (cond, msg) { if (!cond) throw new Error("TEST FAILED: " + msg); };
 
-// 1. Menu & Instructions & Level Select
+// 1. Menu, Level Select & Instructions
 assert(rt.gameState.gameStatus === "menu", "Starts on menu");
+rt._testClick(600, 415); rt.update(0.016);
+assert(rt.gameState.gameStatus === "levelSelect", "Level select opens");
+rt._testClick(600, 605); rt.update(0.016);
+assert(rt.gameState.gameStatus === "menu", "Back to menu");
 rt._testClick(600, 475); rt.update(0.016);
 assert(rt.gameState.gameStatus === "instructions", "Instructions screen opens");
 rt._testClick(600, 605); rt.update(0.016);
-assert(rt.gameState.gameStatus === "menu", "Back to menu");
 
-// 2. Start Level 1 & test cargo landing, balancing, grading, chutes, anode cooling
+// 2. Level 1 Systems
 rt.startLevel(1);
 for (let i = 0; i < 15; i++) rt.update(0.05);
-assert(rt.gameState.cargos[0].grounded, "Cargo grounded on Level 1 switchback");
+assert(rt.gameState.cargos[0].grounded, "L1 cargo grounded");
 
 listeners.w_keydown({ code: "KeyD", preventDefault: noop });
 for (let i = 0; i < 8; i++) rt.update(0.05);
 listeners.w_keyup({ code: "KeyD" });
-assert(rt.gameState.plumbBobOffset > 0.2, "Inclinometer plumb-bob responds to KeyD");
+assert(rt.gameState.plumbBobOffset > 0.2, "Plumb-bob responds to KeyD");
 
 listeners.w_keydown({ code: "KeyW", preventDefault: noop });
 for (let i = 0; i < 4; i++) rt.update(0.05);
 listeners.w_keyup({ code: "KeyW" });
-assert(rt.gameState.platforms[0].slope !== 7, "Switchback slope grading responds to KeyW");
+assert(rt.gameState.platforms[0].slope !== 7, "Switchback slope grading works");
 
-// 3. Test Pause, Resume & Instant Restart
+// Mute toggle
+rt._testClick(1000, 32); rt.update(0.016);
+assert(rt.gameState.muted === true, "Mute toggle works");
+
+// Pause, Resume & Restart
 rt._testClick(1100, 32); rt.update(0.016);
 assert(rt.gameState.gameStatus === "paused", "Pause works");
 rt._testClick(600, 350); rt.update(0.016);
 assert(rt.gameState.gameStatus === "playing", "Resume works");
 rt._testClick(1200, 32); rt.update(0.016);
-assert(rt.gameState.timer === 90 && rt.gameState.leftThroughput === 0, "Restart resets Level 1");
+assert(rt.gameState.timer === 90 && rt.gameState.leftThroughput === 0, "Restart resets L1");
 
-// 4. Test Win & Lose conditions
+// L1 Win & Loss
 rt.gameState.leftThroughput = 2;
 rt.gameState.rightThroughput = 2;
 rt.update(0.05);
-assert(rt.gameState.gameStatus === "won", "Level 1 win triggers");
+assert(rt.gameState.gameStatus === "won", "L1 win triggers");
 
 rt.startLevel(1);
 rt.gameState.anodeTemp = 116;
 rt.update(0.05);
 assert(rt.gameState.gameStatus === "lost", "Anode overheating triggers loss");
 
+// 3. Level 2 Split-Lane, Chute Imbalance, Stability & Win
+rt.startLevel(2);
+assert(rt.gameState.timer === 65 && rt.gameState.inclinometer.safeAngle === 9, "L2 stricter limits");
+for (let i = 0; i < 12; i++) rt.update(0.05);
+assert(rt.gameState.cargos[0].grounded && rt.gameState.cargos[1].grounded, "L2 both cargos grounded");
+
+rt._testClick(100, 580); rt.update(0.016);
+assert(rt.gameState.activeLane === 1, "L2 lane toggle button works");
+
+rt.gameState.leftThroughput = 3;
+rt.gameState.rightThroughput = 3;
+rt.gameState.stability = 88;
+rt.update(0.05);
+assert(rt.gameState.gameStatus === "won" && rt.gameState.score > 0, "L2 win & score verified");
+
 rt.render();
-console.log("ALL PHASE 10 LEVEL 1 TESTS PASSED!");
+console.log("ALL PHASE 18 FULL GAME TESTS PASSED!");
