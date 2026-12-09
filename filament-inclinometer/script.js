@@ -87,6 +87,7 @@
       pause: { id: "btn-pause", x: 1054, y: 18, width: 92, height: 34, label: "PAUSE" },
       restart: { id: "btn-restart", x: 1156, y: 18, width: 96, height: 34, label: "RESTART" },
       routeLeft: { id: "btn-route-l", x: 210, y: 565, width: 145, height: 36, label: "[Q] ROUTE LEFT" },
+      switchLane: { id: "btn-lane", x: 48, y: 565, width: 145, height: 36, label: "[TAB] LANE: L" },
       routeRight: { id: "btn-route-r", x: 925, y: 565, width: 145, height: 36, label: "[E] ROUTE RIGHT" },
       coolAnodes: { id: "btn-cool", x: 1095, y: 565, width: 145, height: 36, label: "[F] COOL ANODE" },
       resume: { id: "btn-resume", x: 515, y: 330, width: 250, height: 48, label: "RESUME" },
@@ -462,9 +463,14 @@
           break;
         }
         case GAME_STATUS.PLAYING: {
-          const hit = checkButtons([btns.mute, btns.pause, btns.restart, btns.routeLeft, btns.routeRight, btns.coolAnodes]);
+          const playingBtns = [btns.mute, btns.pause, btns.restart, btns.routeLeft, btns.routeRight, btns.coolAnodes];
+          if (gameState.currentLevel === 2) playingBtns.push(btns.switchLane);
+          const hit = checkButtons(playingBtns);
           if (hit === btns.mute || keysJustPressed.has("KeyM")) {
             gameState.muted = !gameState.muted;
+          } else if (hit === btns.switchLane) {
+            gameState.activeLane = gameState.activeLane === 0 ? 1 : 0;
+            AudioFX.click();
           } else if (hit === btns.pause || keysJustPressed.has("KeyP") || keysJustPressed.has("Escape")) {
             gameState.isPaused = true; gameState.gameStatus = GAME_STATUS.PAUSED;
           } else if (hit === btns.restart || keysJustPressed.has("KeyR")) {
@@ -615,6 +621,10 @@
       });
 
       drawButton(gameState.uiButtons.routeLeft, gameState.activeChute === "left" ? "#1d5c6b" : "#2c3442");
+      if (gameState.currentLevel === 2) {
+        gameState.uiButtons.switchLane.label = "[TAB] LANE: " + (gameState.activeLane === 0 ? "L" : "R");
+        drawButton(gameState.uiButtons.switchLane, "#3b4252");
+      }
       drawButton(gameState.uiButtons.routeRight, gameState.activeChute === "right" ? "#1d5c6b" : "#2c3442");
       drawButton(gameState.uiButtons.coolAnodes, gameState.anodeTemp >= 85 ? "#8a2c2c" : "#244d5c");
 
@@ -748,6 +758,13 @@
       drawButton(gameState.uiButtons.startGame, "#5c3614");
       drawButton(gameState.uiButtons.levelSelect, "#2c3442");
       drawButton(gameState.uiButtons.instructions, "#2c3442");
+      ctx.fillStyle = PALETTE.textMuted;
+      ctx.font = "13px 'Segoe UI', sans-serif";
+      ctx.fillText(
+        "Controls: [A/D] Balance  |  [W/S] Grade  |  [Q/E] Chutes  |  [F] Cool Anode  |  [P] Pause  |  [R] Restart",
+        cx,
+        548
+      );
     }
 
     function drawLevelSelect() {
