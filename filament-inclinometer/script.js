@@ -113,9 +113,10 @@
   }
 
   function startLevel(levelNum) {
-    gameState.phase = 13;
+    gameState.phase = 14;
     gameState.currentLevel = levelNum;
-    gameState.timer = levelNum === 1 ? 90 : 75;
+    gameState.timer = levelNum === 1 ? 90 : 65;
+    gameState.inclinometer.safeAngle = levelNum === 1 ? 12 : 9;
     gameState.balanceAngle = 0;
     gameState.angularVelocity = 0;
     gameState.plumbBobOffset = 0;
@@ -306,6 +307,9 @@
       gameState.anodeTemp = Math.max(25, gameState.anodeTemp + (heatRate - coolRate) * dt);
       gameState.anodeCoolingActive = false;
 
+      if (gameState.anodeTemp >= 85) {
+        gameState.collisionFlash = Math.max(gameState.collisionFlash, 0.35 + 0.25 * Math.sin(gameState.elapsedTime * 8));
+      }
       if (gameState.anodeTemp >= gameState.anodeCriticalTemp) {
         gameState.collisionFlash = 1;
         gameState.failureReason = "Glass anode shattered from critical overheating!";
