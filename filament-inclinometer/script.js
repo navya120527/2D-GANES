@@ -113,7 +113,7 @@
   }
 
   function startLevel(levelNum) {
-    gameState.phase = 9;
+    gameState.phase = 10;
     gameState.currentLevel = levelNum;
     gameState.timer = levelNum === 1 ? 90 : 75;
     gameState.balanceAngle = 0;
