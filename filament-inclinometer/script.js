@@ -113,8 +113,9 @@
   }
 
   function startLevel(levelNum) {
-    gameState.phase = 14;
+    gameState.phase = 15;
     gameState.currentLevel = levelNum;
+    gameState.score = 0;
     gameState.timer = levelNum === 1 ? 90 : 65;
     gameState.inclinometer.safeAngle = levelNum === 1 ? 12 : 9;
     gameState.balanceAngle = 0;
@@ -448,7 +449,17 @@
                 }
               }
               if (gameState.leftThroughput >= gameState.leftTarget && gameState.rightThroughput >= gameState.rightTarget) {
-                gameState.gameStatus = GAME_STATUS.WON;
+                if (gameState.currentLevel === 2 && gameState.stability < 50) {
+                  gameState.failureReason = "Chutes filled, but cargo stability dropped below 50%!";
+                  gameState.gameStatus = GAME_STATUS.LOST;
+                } else {
+                  gameState.score = Math.round(
+                    (gameState.leftThroughput + gameState.rightThroughput) * 200 +
+                    gameState.timer * 15 +
+                    gameState.stability * 5
+                  );
+                  gameState.gameStatus = GAME_STATUS.WON;
+                }
               } else if (gameState.timer <= 0) {
                 gameState.failureReason = "Time expired before reaching dual chute throughput targets!";
                 gameState.gameStatus = GAME_STATUS.LOST;
@@ -742,7 +753,8 @@
           const btnsWon = gameState.currentLevel < 2
             ? [gameState.uiButtons.nextLevel, gameState.uiButtons.pauseRestart, gameState.uiButtons.pauseMenu]
             : [gameState.uiButtons.pauseRestart, gameState.uiButtons.pauseMenu];
-          drawModal("CALIBRATION COMPLETE!", "Level " + gameState.currentLevel + " Chutes Balanced (" + gameState.leftThroughput + "/" + gameState.rightThroughput + ")", btnsWon, PALETTE.green);
+          const winTitle = gameState.currentLevel === 2 ? "ALL LABORATORIES CALIBRATED!" : "CALIBRATION COMPLETE!";
+          drawModal(winTitle, "Level " + gameState.currentLevel + " Score: " + (gameState.score || 0) + "  |  Chutes: " + gameState.leftThroughput + "/" + gameState.rightThroughput, btnsWon, PALETTE.green);
         } else if (gameState.gameStatus === GAME_STATUS.LOST) {
           drawModal("CALIBRATION FAILED", gameState.failureReason, [gameState.uiButtons.pauseRestart, gameState.uiButtons.pauseMenu], PALETTE.danger);
         }
