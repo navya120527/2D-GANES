@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>2D HTML5 Canvas Games</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 35%, #182232 0%, #090d14 100%);
+      color: #eef4fa;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      padding: 24px;
+    }
+    .launcher {
+      width: 100%;
+      max-width: 780px;
+      background: rgba(16, 24, 38, 0.9);
+      border: 1px solid rgba(120, 175, 220, 0.25);
+      border-radius: 10px;
+      padding: 32px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+    }
+    h1 { font-size: 28px; margin-bottom: 8px; }
+    p.sub { color: #9ab3cc; margin-bottom: 24px; font-size: 14px; }
+    .cards { display: grid; gap: 16px; }
+    a.card {
+      display: block;
+      text-decoration: none;
+      color: inherit;
+      padding: 18px 20px;
+      border-radius: 8px;
+      background: rgba(25, 38, 58, 0.85);
+      border: 1px solid rgba(120, 175, 220, 0.22);
+      transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+    a.card:hover {
+      transform: translateY(-2px);
+      border-color: #5eead4;
+    }
+    .card h2 { font-size: 18px; color: #7dd3fc; margin-bottom: 4px; }
+    .card span { font-size: 13px; color: #b7cadb; }
+  </style>
+</head>
+<body>
+  <main class="launcher">
+    <h1>2D HTML5 Canvas Games</h1>
+    <p class="sub">Select a game to launch:</p>
+    <div class="cards">
+      <a class="card" href="parchment-seal-autoclave/index.html">
+        <h2>1. Parchment-Seal Autoclave</h2>
+        <span>Medieval illuminated-manuscript steam valve &amp; 45&deg; rotating mirror puzzle (5 Levels).</span>
+      </a>
+      <a class="card" href="orbital-racer/index.html">
+        <h2>2. Orbital Racer (G0075)</h2>
+        <span>Futuristic momentum-based circular orbital space racing (2 Levels).</span>
+      </a>
+      <a class="card" href="pressed-flora-clepsydra/index.html">
+        <h2>3. Pressed-Flora Clepsydra</h2>
+        <span>Abandoned botanical conservatory water-clock stealth horror puzzle (2 Levels).</span>
+      </a>
+      <a class="card" href="tidepool-eddy-hypsometer/index.html">
+        <h2>4. Tidepool-Eddy Hypsometer</h2>
+        <span>Coastal sheltered cove boil-driven elevation measurement emergency puzzle (2 Levels).</span>
+      </a>
+    </div>
+  </main>
+</body>
+</html>
