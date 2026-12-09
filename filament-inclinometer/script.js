@@ -113,7 +113,7 @@
   }
 
   function startLevel(levelNum) {
-    gameState.phase = 11;
+    gameState.phase = 12;
     gameState.currentLevel = levelNum;
     gameState.timer = levelNum === 1 ? 90 : 75;
     gameState.balanceAngle = 0;
@@ -121,6 +121,7 @@
     gameState.plumbBobOffset = 0;
     gameState.stability = 100;
     gameState.gradeOffset = 0;
+    gameState.laneGrades = [0, 0];
     gameState.activeLane = 0;
     gameState.activeChute = "left";
     gameState.leftThroughput = 0;
@@ -265,20 +266,37 @@
       let gradeDir = 0;
       if (keysDown.has("KeyW") || keysDown.has("ArrowUp")) gradeDir -= 1;
       if (keysDown.has("KeyS") || keysDown.has("ArrowDown")) gradeDir += 1;
+      if (keysJustPressed.has("Tab") && gameState.currentLevel === 2) {
+        gameState.activeLane = gameState.activeLane === 0 ? 1 : 0;
+      }
+      if (keysJustPressed.has("Digit1")) gameState.activeLane = 0;
+      if (keysJustPressed.has("Digit2") && gameState.currentLevel === 2) gameState.activeLane = 1;
+
       if (gradeDir !== 0) {
-        gameState.gradeOffset = Math.max(-10, Math.min(10, (gameState.gradeOffset || 0) + gradeDir * 14 * dt));
+        if (gameState.currentLevel === 2) {
+          const lane = gameState.activeLane;
+          gameState.laneGrades[lane] = Math.max(-10, Math.min(10, gameState.laneGrades[lane] + gradeDir * 14 * dt));
+        } else {
+          gameState.gradeOffset = Math.max(-10, Math.min(10, (gameState.gradeOffset || 0) + gradeDir * 14 * dt));
+        }
       }
       for (let i = 0; i < gameState.platforms.length; i++) {
         const p = gameState.platforms[i];
-        p.slope = Math.max(-18, Math.min(18, p.baseSlope + (gameState.gradeOffset || 0)));
+        const offset = gameState.currentLevel === 2 ? gameState.laneGrades[p.lane] : (gameState.gradeOffset || 0);
+        p.slope = Math.max(-18, Math.min(18, p.baseSlope + offset));
       }
     }
 
-    function spawnCargo() {
-      const startX = gameState.activeChute === "left" ? 300 : 770;
+    function spawnCargo(lane) {
+      const targetLane = typeof lane === "number" ? lane : (gameState.activeChute === "left" ? 0 : 1);
+      const startX = gameState.currentLevel === 1
+        ? (gameState.activeChute === "left" ? 300 : 770)
+        : (targetLane === 0 ? 245 : 965);
+      const startY = gameState.currentLevel === 1 ? 175 : 155;
       gameState.cargos.push({
         id: "C" + (gameState.leftThroughput + gameState.rightThroughput + 1),
-        x: startX, y: 175, vx: 0, vy: 0, width: 28, height: 28, weight: 1.0, tilt: 0, tipped: false, grounded: false
+        lane: targetLane,
+        x: startX, y: startY, vx: 0, vy: 0, width: 28, height: 28, weight: 1.0 + targetLane * 0.1, tilt: 0, tipped: false, grounded: false
       });
     }
 
@@ -307,6 +325,7 @@
 
         for (let pIdx = 0; pIdx < gameState.platforms.length; pIdx++) {
           const p = gameState.platforms[pIdx];
+          if (p.lane !== c.lane) continue;
           if (c.x + c.width > p.x && c.x < p.x + p.width) {
             const relX = (c.x + c.width / 2 - (p.x + p.width / 2)) / (p.width / 2);
             const surfaceY = p.y + relX * Math.tan((p.slope * Math.PI) / 180) * (p.width / 2);
@@ -333,8 +352,9 @@
           if (c.x + c.width > ch.x && c.x < ch.x + ch.width && c.y + c.height > ch.y && c.y < ch.y + ch.height) {
             if (ch.id === "left") gameState.leftThroughput += 1;
             else gameState.rightThroughput += 1;
+            const respawnLane = c.lane;
             gameState.cargos.splice(i, 1);
-            spawnCargo();
+            spawnCargo(respawnLane);
             delivered = true;
             break;
           }
