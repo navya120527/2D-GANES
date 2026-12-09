@@ -42,7 +42,7 @@
   });
 
   const gameState = {
-    phase: 7,
+    phase: 8,
     currentLevel: 1,
     gameStatus: GAME_STATUS.MENU,
     isPaused: false,
@@ -58,6 +58,8 @@
     leftTarget: 2,
     rightTarget: 2,
     anodeTemp: 42,
+    anodeCriticalTemp: 115,
+    anodeCoolingActive: false,
     elapsedTime: 0,
     frameCount: 0,
     hoveredId: null,
@@ -79,6 +81,7 @@
       restart: { id: "btn-restart", x: 1156, y: 18, width: 96, height: 34, label: "RESTART" },
       routeLeft: { id: "btn-route-l", x: 210, y: 565, width: 145, height: 36, label: "[Q] ROUTE LEFT" },
       routeRight: { id: "btn-route-r", x: 925, y: 565, width: 145, height: 36, label: "[E] ROUTE RIGHT" },
+      coolAnodes: { id: "btn-cool", x: 1095, y: 565, width: 145, height: 36, label: "[F] COOL ANODE" },
       resume: { id: "btn-resume", x: 515, y: 330, width: 250, height: 48, label: "RESUME" },
       pauseRestart: { id: "btn-p-restart", x: 515, y: 392, width: 250, height: 48, label: "RESTART" },
       pauseMenu: { id: "btn-p-menu", x: 515, y: 454, width: 250, height: 48, label: "MAIN MENU" }
@@ -251,6 +254,19 @@
       });
     }
 
+    function updateAnodeThermal(dt) {
+      const heatRate = (gameState.currentLevel === 1 ? 2.8 : 5.2) + (100 - gameState.stability) * 0.14;
+      const coolRate = gameState.anodeCoolingActive ? 16 : 0;
+      gameState.anodeTemp = Math.max(25, gameState.anodeTemp + (heatRate - coolRate) * dt);
+      gameState.anodeCoolingActive = false;
+
+      if (gameState.anodeTemp >= gameState.anodeCriticalTemp) {
+        gameState.collisionFlash = 1;
+        gameState.failureReason = "Glass anode shattered from critical overheating!";
+        gameState.gameStatus = GAME_STATUS.LOST;
+      }
+    }
+
     function updateCargoPhysics(dt) {
       const gravity = 380;
       if (gameState.collisionFlash > 0) gameState.collisionFlash = Math.max(0, gameState.collisionFlash - dt * 2);
@@ -352,7 +368,7 @@
           break;
         }
         case GAME_STATUS.PLAYING: {
-          const hit = checkButtons([btns.pause, btns.restart, btns.routeLeft, btns.routeRight]);
+          const hit = checkButtons([btns.pause, btns.restart, btns.routeLeft, btns.routeRight, btns.coolAnodes]);
           if (hit === btns.pause || keysJustPressed.has("KeyP") || keysJustPressed.has("Escape")) {
             gameState.isPaused = true; gameState.gameStatus = GAME_STATUS.PAUSED;
           } else if (hit === btns.restart || keysJustPressed.has("KeyR")) {
@@ -360,10 +376,12 @@
           } else {
             if (hit === btns.routeLeft || keysJustPressed.has("KeyQ")) gameState.activeChute = "left";
             if (hit === btns.routeRight || keysJustPressed.has("KeyE")) gameState.activeChute = "right";
+            if (hit === btns.coolAnodes || keysDown.has("KeyF")) gameState.anodeCoolingActive = true;
             gameState.timer = Math.max(0, gameState.timer - dt);
             updateBalancing(dt);
             updateSwitchbackGrading(dt);
             updateCargoPhysics(dt);
+            if (gameState.gameStatus === GAME_STATUS.PLAYING) updateAnodeThermal(dt);
           }
           break;
         }
@@ -457,6 +475,18 @@
 
       drawButton(gameState.uiButtons.routeLeft, gameState.activeChute === "left" ? "#1d5c6b" : "#2c3442");
       drawButton(gameState.uiButtons.routeRight, gameState.activeChute === "right" ? "#1d5c6b" : "#2c3442");
+      drawButton(gameState.uiButtons.coolAnodes, gameState.anodeTemp >= 85 ? "#8a2c2c" : "#244d5c");
+
+      // Glass Anode Thermal Bar
+      const ax = 1110, ay = 340, aw = 26, ah = 150;
+      const pct = Math.min(1, Math.max(0, gameState.anodeTemp / gameState.anodeCriticalTemp));
+      ctx.fillStyle = "rgba(255,255,255,0.08)"; ctx.fillRect(ax, ay, aw, ah);
+      ctx.fillStyle = gameState.anodeTemp >= 85 ? PALETTE.danger : PALETTE.amber;
+      ctx.fillRect(ax + 3, ay + ah * (1 - pct), aw - 6, ah * pct);
+      ctx.strokeStyle = PALETTE.glassRim; ctx.lineWidth = 1.5; ctx.strokeRect(ax, ay, aw, ah);
+      ctx.fillStyle = gameState.anodeTemp >= 85 ? PALETTE.danger : PALETTE.textMuted;
+      ctx.font = "bold 10px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
+      ctx.fillText("ANODE", ax + aw / 2, ay - 10);
     }
 
     function drawPlatformsAndCargos() {
