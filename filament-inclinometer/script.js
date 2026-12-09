@@ -20,6 +20,7 @@
     INSTRUCTIONS: "instructions",
     PLAYING: "playing",
     PAUSED: "paused",
+    WON: "won",
     LOST: "lost"
   });
 
@@ -42,7 +43,7 @@
   });
 
   const gameState = {
-    phase: 8,
+    phase: 9,
     currentLevel: 1,
     gameStatus: GAME_STATUS.MENU,
     isPaused: false,
@@ -65,6 +66,9 @@
     hoveredId: null,
     failureReason: "",
     collisionFlash: 0,
+    tutorialMessages: [],
+    tutorialIndex: 0,
+    tutorialTimer: 0,
     ambientSparks: [],
     platforms: [],
     cargos: [],
@@ -83,6 +87,7 @@
       routeRight: { id: "btn-route-r", x: 925, y: 565, width: 145, height: 36, label: "[E] ROUTE RIGHT" },
       coolAnodes: { id: "btn-cool", x: 1095, y: 565, width: 145, height: 36, label: "[F] COOL ANODE" },
       resume: { id: "btn-resume", x: 515, y: 330, width: 250, height: 48, label: "RESUME" },
+      nextLevel: { id: "btn-next", x: 515, y: 330, width: 250, height: 48, label: "NEXT LEVEL" },
       pauseRestart: { id: "btn-p-restart", x: 515, y: 392, width: 250, height: 48, label: "RESTART" },
       pauseMenu: { id: "btn-p-menu", x: 515, y: 454, width: 250, height: 48, label: "MAIN MENU" }
     }
@@ -108,7 +113,7 @@
   }
 
   function startLevel(levelNum) {
-    gameState.phase = 7;
+    gameState.phase = 9;
     gameState.currentLevel = levelNum;
     gameState.timer = levelNum === 1 ? 90 : 75;
     gameState.balanceAngle = 0;
@@ -125,6 +130,16 @@
     gameState.failureReason = "";
     gameState.collisionFlash = 0;
     gameState.isPaused = false;
+    gameState.tutorialIndex = 0;
+    gameState.tutorialTimer = 0;
+    gameState.tutorialMessages = levelNum === 1
+      ? [
+          "Guide: Balance the plumb-bob [A/D] to keep the beam steady.",
+          "Guide: Grade switchbacks [W/S] to steer cargo safely without tipping.",
+          "Guide: Toggle [Q] Left / [E] Right chute routing to meet 2/2 targets.",
+          "Guide: Hold [F] or click COOL ANODE if Anode Temp approaches 85\u00B0C."
+        ]
+      : ["Level 2: Dual-Target Split Lanes — balance both chutes before time runs out!"];
 
     gameState.platforms = [
       { id: "P1", x: 250, y: 235, width: 340, height: 14, baseSlope: 7, slope: 7 },
@@ -382,6 +397,21 @@
             updateSwitchbackGrading(dt);
             updateCargoPhysics(dt);
             if (gameState.gameStatus === GAME_STATUS.PLAYING) updateAnodeThermal(dt);
+            if (gameState.gameStatus === GAME_STATUS.PLAYING) {
+              if (gameState.tutorialMessages.length > 1) {
+                gameState.tutorialTimer += dt;
+                if (gameState.tutorialTimer >= 5) {
+                  gameState.tutorialTimer = 0;
+                  gameState.tutorialIndex = (gameState.tutorialIndex + 1) % gameState.tutorialMessages.length;
+                }
+              }
+              if (gameState.leftThroughput >= gameState.leftTarget && gameState.rightThroughput >= gameState.rightTarget) {
+                gameState.gameStatus = GAME_STATUS.WON;
+              } else if (gameState.timer <= 0) {
+                gameState.failureReason = "Time expired before reaching dual chute throughput targets!";
+                gameState.gameStatus = GAME_STATUS.LOST;
+              }
+            }
           }
           break;
         }
@@ -391,6 +421,16 @@
             gameState.isPaused = false; gameState.gameStatus = GAME_STATUS.PLAYING;
           } else if (hit === btns.pauseRestart || keysJustPressed.has("KeyR")) startLevel(gameState.currentLevel);
           else if (hit === btns.pauseMenu) { gameState.isPaused = false; gameState.gameStatus = GAME_STATUS.MENU; }
+          break;
+        }
+        case GAME_STATUS.WON: {
+          const btnsList = gameState.currentLevel < 2
+            ? [btns.nextLevel, btns.pauseRestart, btns.pauseMenu]
+            : [btns.pauseRestart, btns.pauseMenu];
+          const hit = checkButtons(btnsList);
+          if (gameState.currentLevel < 2 && (hit === btns.nextLevel || keysJustPressed.has("Enter"))) startLevel(2);
+          else if (hit === btns.pauseRestart || keysJustPressed.has("KeyR")) startLevel(gameState.currentLevel);
+          else if (hit === btns.pauseMenu || keysJustPressed.has("Escape")) gameState.gameStatus = GAME_STATUS.MENU;
           break;
         }
         case GAME_STATUS.LOST: {
@@ -487,6 +527,17 @@
       ctx.fillStyle = gameState.anodeTemp >= 85 ? PALETTE.danger : PALETTE.textMuted;
       ctx.font = "bold 10px 'Segoe UI', sans-serif"; ctx.textAlign = "center";
       ctx.fillText("ANODE", ax + aw / 2, ay - 10);
+
+      // Tutorial / Guidance Banner
+      const msg = gameState.tutorialMessages[gameState.tutorialIndex] || "";
+      if (msg) {
+        ctx.fillStyle = PALETTE.panelBg;
+        ctx.fillRect(20, CONFIG.LOGICAL_HEIGHT - 44, CONFIG.LOGICAL_WIDTH - 40, 30);
+        ctx.fillStyle = PALETTE.amber;
+        ctx.font = "13px 'Segoe UI', sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(msg, CONFIG.LOGICAL_WIDTH / 2, CONFIG.LOGICAL_HEIGHT - 29);
+      }
     }
 
     function drawPlatformsAndCargos() {
@@ -640,6 +691,11 @@
         drawHud();
         if (gameState.gameStatus === GAME_STATUS.PAUSED) {
           drawModal("SIMULATION PAUSED", "Timer: " + gameState.timer.toFixed(1) + "s", [gameState.uiButtons.resume, gameState.uiButtons.pauseRestart, gameState.uiButtons.pauseMenu], PALETTE.amber);
+        } else if (gameState.gameStatus === GAME_STATUS.WON) {
+          const btnsWon = gameState.currentLevel < 2
+            ? [gameState.uiButtons.nextLevel, gameState.uiButtons.pauseRestart, gameState.uiButtons.pauseMenu]
+            : [gameState.uiButtons.pauseRestart, gameState.uiButtons.pauseMenu];
+          drawModal("CALIBRATION COMPLETE!", "Level " + gameState.currentLevel + " Chutes Balanced (" + gameState.leftThroughput + "/" + gameState.rightThroughput + ")", btnsWon, PALETTE.green);
         } else if (gameState.gameStatus === GAME_STATUS.LOST) {
           drawModal("CALIBRATION FAILED", gameState.failureReason, [gameState.uiButtons.pauseRestart, gameState.uiButtons.pauseMenu], PALETTE.danger);
         }
